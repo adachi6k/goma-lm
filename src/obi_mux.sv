@@ -80,6 +80,9 @@ module obi_mux
     // -------------------------------------------------------------------------
     logic [MST_W-1:0] sel_mst;
     logic             any_req;
+    logic             held_q;
+    logic [MST_W-1:0] held_mst_q;
+    obi_pkg::obi_a_t  held_a_q;
 
     always_comb begin
         sel_mst = '0;
@@ -89,6 +92,11 @@ module obi_mux
                 sel_mst = MST_W'(i);
                 any_req = 1'b1;
             end
+        end
+        // A new lock or higher priority request cannot revoke an offer.
+        if (held_q) begin
+            sel_mst = held_mst_q;
+            any_req = 1'b1;
         end
     end
 
@@ -107,10 +115,7 @@ module obi_mux
 
     logic fifo_full;
     assign fifo_full = cnt[PTR_W];
-    // Quiescence includes the current A-channel handshake.  Without this
-    // term, an empty FIFO reports idle on the same edge that accepts its first
-    // request, allowing an XBAR lock to acquire or release with work in flight.
-    assign idle      = (cnt == '0) && !a_accepted;
+
 
     // -------------------------------------------------------------------------
     // Slave A-channel — only issued when FIFO has room
@@ -132,12 +137,30 @@ module obi_mux
     end
 
     assign slv_req_o = slv_req_valid_out;
-    assign slv_a_o   = slv_req_payload_out;
+    assign slv_a_o   = held_q ? held_a_q : slv_req_payload_out;
+    // Drain both presented offers and accepted transactions.
+    assign idle = (cnt == '0) && !slv_req_o;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            held_q <= 1'b0;
+        end else begin
+            held_q <= slv_req_o && !slv_gnt_i;
+            if (!held_q && slv_req_o && !slv_gnt_i) begin
+                held_mst_q <= sel_mst;
+                held_a_q <= slv_req_payload_out;
+            end
+        end
+    end
+`ifndef SYNTHESIS
+    assert property (@(posedge clk) disable iff (rst)
+        slv_req_o && !slv_gnt_i |=> slv_req_o && $stable(slv_a_o));
+`endif
 
     assign sel_gnt    = ~fifo_full & slv_gnt_i;
     assign a_accepted = slv_req_valid_out & sel_gnt;
 
-    // Per-master grant: master i wins iff it is requesting, no higher-index
+    // For fresh offers master i wins iff it is requesting, no higher-index
     // master is also requesting, and the slave grants.  Each grant bit
     // depends only on equal-or-higher-index requests, which prevents a
     // spurious cross-master combinational loop through sel_mst.
@@ -153,7 +176,8 @@ module obi_mux
         // from a competing master's address through the OBI crossbar to this
         // master's grant.  Safe only when the slave always returns gnt=1 for
         // master i (e.g., IFU fetching from SRAM).
-        assign mst_gnt_o[i] = mst_req_i[i] & no_higher_req &
+        assign mst_gnt_o[i] = (held_q ? (held_mst_q == MST_W'(i)) :
+                               (mst_req_i[i] & no_higher_req)) &
                                (FAST_GNT[i] ? ~fifo_full : sel_gnt);
 `ifndef SYNTHESIS
         always @(posedge clk) begin

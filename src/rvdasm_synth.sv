@@ -9,6 +9,9 @@ module rvdasm #(
     )
     (
      output logic [LMtop_pkg::RVDEC_WIDTH-1:0] rvdec,
+`ifndef SYNTHESIS
+     output logic [(8*32)-1:0]                 dasm,
+`endif
      input  logic [31:0]                       icode
      );
 
@@ -16,6 +19,8 @@ module rvdasm #(
     assign rvdec = d;
 
 `ifndef SYNTHESIS
+    // Match the simulation interface without formatting disassembly text.
+    assign dasm = '0;
     initial begin
         if (LMtop_pkg::RVDEC_WIDTH != $bits(LMtop_pkg::rvdec_t)) begin
             $fatal(1,

@@ -221,9 +221,13 @@ module dmi_jtag #(
     assign capture_status = (state_q == Idle) ? error_q : DMIBusy;
     assign dmi_tdo = dmi_dr_q[0];
     assign dmi_update_dr =
-        GowinUser2NegedgeTdi ? {1'b0, dmi_dr_q[DmiWidth-1:1]} : dmi_dr_q;
+        GowinUser2NegedgeTdi ? {jtdi_negedge_q, dmi_dr_q[DmiWidth-1:1]} : dmi_dr_q;
     logic dmi_shift_full_q;
     assign dmi_update = jtag_update & dmi_shift_full_q;
+    // Idle cycles preload DR. Latch the status actually presented on the
+    // first shift, even if a response arrives before Update-DR.
+    wire dmi_busy_capture = dmi_select && jshift_capture && !jshift_capture_q &&
+        (dmi_dr_q[DmiOpStatusMsb:DmiOpStatusLsb] == DMIBusy);
     assign dmi_update_op =
         dm::dtm_op_e'(dmi_update_dr[DmiOpStatusMsb:DmiOpStatusLsb]);
 
@@ -307,14 +311,12 @@ module dmi_jtag #(
         (dmi_resp_pending_q & jtag_dmi_resp_valid) | ~jtag_update;
     assign dmi_dr_next = dmi_clear ? '0 : dmi_dr_selected;
     if (GowinUser2NegedgeTdi) begin : gen_serial_capture
-        // USER2 shift and completed-update realignment share q[40:3].
-        // Decode that common transfer once; update only changes the outer
-        // TDI/status bits. The wide payload avoids the full-update priority
-        // chain observed between jshift_capture_q and dmi_dr_q in STA.
+        // The final USER2 falling edge supplies address bit 6 at update.
+        // Shift and realignment share the payload, only status is cleared.
         wire serial_select /* synthesis syn_keep = 1 */;
         logic [DmiWidth-1:0] serial_data, capture_data;
         assign serial_select = dmi_update | jshift_capture;
-        assign serial_data = {jtdi_negedge_q & ~dmi_update,
+        assign serial_data = {jtdi_negedge_q,
             dmi_dr_q[DmiWidth-1:3], dmi_dr_q[2:1] & {2{~dmi_update}}};
         assign capture_data = (dmi_resp_pending_q & jtag_dmi_resp_valid) ?
             {address_q, response_data, response_status} : {address_q, data_q, capture_status};
@@ -513,7 +515,7 @@ module dmi_jtag #(
                 end
             endcase
 
-            if (dmi_update & (state_q != Idle) &
+            if ((dmi_busy_capture || (dmi_update && state_q != Idle)) &&
                 (error_q == DMINoError)) begin
                 next_error = DMIBusy;
             end
@@ -538,7 +540,7 @@ module dmi_jtag #(
                 default: begin end
             endcase
         end
-        if (dmi_update && state_q != Idle && error_q == DMINoError)
+        if ((dmi_busy_capture || (dmi_update && state_q != Idle)) && error_q == DMINoError)
             error_uncleared = DMIBusy;
     end
     // Both DTMCS reset bits clear this status; neither changes that edge.

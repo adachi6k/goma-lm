@@ -18,7 +18,7 @@ add_custom_command(OUTPUT "${firmware}.hex" BYPRODUCTS "${firmware}.elf"
 set(platform target/fpga_common/rtl_top/lm_fpga_region_pkg.sv)
 add_custom_command(OUTPUT "${model}/Vtb_screenv_obi"
   COMMAND "${VERILATOR_BIN}" --binary --timing --assert --top-module tb_screenv_obi
-    --Mdir "${model}" -DSYNTHESIS -Isrc -Ivendor/pulp-platform/common_cells/include
+    --Mdir "${model}" -Isrc -Ivendor/pulp-platform/common_cells/include
     tb/screenv.vlt -f "${rtl_list}" "${platform}" tb/tb_screenv_obi.sv
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   DEPENDS ${rtl} ${includes} ${rtl_list} ${platform} tb/screenv.vlt tb/tb_screenv_obi.sv VERBATIM)

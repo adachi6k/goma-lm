@@ -31,7 +31,8 @@ make -f fpga/console138k/board.mk board JTAG=1 GW_SH=/opt/gowin_edu/IDE/bin/gw_s
 ```
 
 このコマンドは合成と配置配線、タイミングチェックを行います。実機には書き込みません。
-ScreenV `7dcbcd68`、clip、Gowin Education V1.9.11.03で、上記の配置配線設定では
+以下はOBIとJTAGの修正前の参考値です。ScreenV `7dcbcd68`、clip、
+Gowin Education V1.9.11.03で、上記の配置配線設定では
 最小Setup余裕が0.150 ns、最小Hold余裕が0.144 nsでした。ScreenVのJTAG有効時の
 既定設定（2 / 2 / 1）では同じネットリストと制約で映像系にSetup違反が10件あり、
 最小余裕は−0.742 nsでした。ビルドごとに `check_board.py` の合否を確認してください。
@@ -39,6 +40,17 @@ ScreenV `7dcbcd68`、clip、Gowin Education V1.9.11.03で、上記の配置配�
 
 JTAG接続時はScreenV側の `fpga/console138k/openocd.cfg` を使います。
 この設定がGoma LM側の共通設定を読み込み、138K用のIDCODEを指定します。
+Gowin版は `GW_JTAG` のUSERチェーンを使います。`jtag_trst_n` はHighに固定します。
+外部TCK/TMS/TDI入力は無視され、TDO出力は常にLowです。
+
+### デバッガからのリセット
+
+ラッパーはOBI転送の完了を待ってCPUとバスをリセットし、その間もDMとDTMは動作します。
+`ndmreset_o` は周辺回路向けです。ラッパーの `rst` に戻すとデバッグ接続が切れます。
+ScreenV `7dcbcd68` の `screenv_probe.sv` でJTAGを使う場合は、ラッパーの
+`.rst(cpu_rst)` を `.rst(rst || loading)` に変更してください。
+外部OBI cutには遅延させずに `rst || loading || (DEBUG && ndmreset)` を入力し、
+CPUの再開時に先頭のフェッチを受け取れるようにします。
 
 ## OBI integration / 接続仕様
 
@@ -55,6 +67,7 @@ JTAG接続時はScreenV側の `fpga/console138k/openocd.cfg` を使います。
 - [互換リスト](target/tangprimer25k/rtl.f)はScreenVの `probe.tcl` が読む相対パス版です。
   Tang Primer 25Kのボード一式は含みません。
 - Goma LMのCMakeテスト `screenv-obi` はJTAG回路を含む構成でSRAMから起動し、
+  RTLのアサーションを有効にしてデバッグ無効時の応答とhartinfoも確認します。
   乗算結果をSRAMに書いて読み戻し、`0x10000020` への通知を監視します。
   実機JTAG通信や映像出力は別途ScreenV側で確認します。
 

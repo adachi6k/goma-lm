@@ -34,17 +34,17 @@
 // Debug / JTAG Interface
 // ──────────────────────
 // When ENABLE_DEBUG = 1, the wrapper integrates both the PULP riscv-dbg
-// Debug Module (dm_obi_top) and the JTAG DTM (dmi_jtag).  The external
-// JTAG signals (TCK/TMS/TDI/TDO/TRST_N) connect directly to the
-// remote_bitbang SimJTAG server in the C++ testbench, enabling
-// OpenOCD/GDB connectivity.
+// Debug Module (dm_obi_top) and the JTAG DTM (dmi_jtag).
+// The PULP soft TAP accepts SimJTAG remote_bitbang in simulation. The
+// bundled Gowin bridge uses GW_JTAG USER chains instead: TCK/TMS/TDI
+// inputs are ignored, TDO is zero. Hold jtag_trst_n high for hardware debug.
 //
 // When ENABLE_DEBUG = 0, the JTAG ports still exist but are unused
 // internally — the DM is replaced with an idle stub.
 //
-// ndmreset_o is the non-debug module reset asserted by the debugger to reset
-// the system.  Connect to the system reset controller.  It is NOT fed back
-// internally — the DM itself is reset only by rst.
+// rst is the cold reset including the DM and DTM. The wrapper drains OBI
+// and resets the core and fabric internally on a debugger reset. Use
+// ndmreset_o for peripherals only. Never feed it back to rst.
 //
 // Parameters
 // ──────────
@@ -117,10 +117,10 @@ module LM_obi_wrapper
      output obi_pkg::obi_req_t  obi_req_o,
      input  obi_pkg::obi_resp_t obi_resp_i,
 
-     // Non-debug module reset (from DM — connect to system reset controller)
+     // Drained system reset for downstream peripherals only
      output logic               ndmreset_o,
 
-     // JTAG — connect to external SimJTAG remote_bitbang server.
+     // Soft TAP only. Gowin ignores TCK/TMS/TDI, drives TDO low and needs TRST_N high.
      // When ENABLE_DEBUG = 0 these pins are ignored internally.
      input  logic               jtag_tck,
      input  logic               jtag_tms,
@@ -198,6 +198,27 @@ module LM_obi_wrapper
 
     // debug_req driven by the DM
     logic dm_debug_req;
+    logic xbar_mst_err_out [3];
+    // RV32A exclusion covers CPU data master 1 and external slave 0.
+    logic atomic_lock_req;
+    logic atomic_lock_gnt;
+
+    // Remember even a short reset request. Stop issuing new transfers,
+    // but let presented offers complete and route every response (including
+    // SBA) to its owner before clearing the fabric. The DM stays live.
+    logic dm_ndmreset, reset_pending_q, fabric_idle;
+    wire reset_requested = dm_ndmreset || reset_pending_q;
+    wire system_rst = rst || ndmreset_o;
+    wire quiesce = system_rst || reset_requested;
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            reset_pending_q <= 1'b0;
+            ndmreset_o <= 1'b0;
+        end else begin
+            reset_pending_q <= reset_requested && !fabric_idle;
+            ndmreset_o <= reset_requested && fabric_idle;
+        end
+    end
 
     // -------------------------------------------------------------------------
     // LM core instance
@@ -272,7 +293,7 @@ module LM_obi_wrapper
         .debug_halted       (),  // halted state communicated to DM via dm_mem
         .debug_resuming     (),  // not needed by dm_obi_top in this integration
         .clk                (clk),
-        .rst                (rst)
+        .rst                (system_rst)
     );
 
     // -------------------------------------------------------------------------
@@ -293,18 +314,12 @@ module LM_obi_wrapper
     logic            xbar_mst_gnt_out     [3];
     logic            xbar_mst_rvalid_out  [3];
     logic [31:0]     xbar_mst_rdata_out   [3];
-    logic            xbar_mst_err_out     [3];
     logic            xbar_slv_req_out     [2];
     obi_pkg::obi_a_t xbar_slv_a_out       [2];
     logic            xbar_slv_gnt_in      [2];
     logic            xbar_slv_rvalid_in   [2];
     logic [31:0]     xbar_slv_rdata_in    [2];
     logic            xbar_slv_err_in      [2];
-
-    // RV32A exclusion boundary: CPU data is master 1 and every atomic-capable
-    // region must route to external memory/MMIO slave 0.
-    logic atomic_lock_req;
-    logic atomic_lock_gnt;
 
     logic ext_non_sram_pending;
     logic ext_pending;
@@ -380,14 +395,14 @@ module LM_obi_wrapper
         assign external_write_pending = nn_write_pending || dm_sba_ext_write_accept;
 `endif
         always_ff @(posedge clk) begin
-            if (rst) nn_write_pending <= 1'b0;
+            if (system_rst) nn_write_pending <= 1'b0;
             else if (dm_sba_ext_write_accept) nn_write_pending <= 1'b1;
             else if (xbar_mst_rvalid_out[2]) nn_write_pending <= 1'b0;
         end
 `ifndef SYNTHESIS
         logic nn_owner, nn_owner_write;
         always_ff @(posedge clk) begin
-            if (rst) begin
+            if (system_rst) begin
                 nn_owner <= 1'b0;
                 nn_owner_write <= 1'b0;
             end else begin
@@ -398,11 +413,11 @@ module LM_obi_wrapper
                 end
             end
         end
-        sba_one_outstanding: assert property (@(posedge clk) disable iff (rst)
+        sba_one_outstanding: assert property (@(posedge clk) disable iff (system_rst)
             dm_mst_req && xbar_mst_gnt_out[2] |-> !nn_owner);
-        sba_response_owned: assert property (@(posedge clk) disable iff (rst)
+        sba_response_owned: assert property (@(posedge clk) disable iff (system_rst)
             xbar_mst_rvalid_out[2] |-> nn_owner);
-        pending_matches_sba_owner: assert property (@(posedge clk) disable iff (rst)
+        pending_matches_sba_owner: assert property (@(posedge clk) disable iff (system_rst)
             nn_write_pending == (nn_owner && nn_owner_write));
 `endif
     end else begin : gen_no_cache_sba
@@ -439,7 +454,7 @@ module LM_obi_wrapper
     lm_region_pkg::request_attr_t ext_check_region;
     assign ext_check_region = lm_region_pkg::decode(obi_req_o.a.addr, REGIONS);
     always @(posedge clk) begin
-        if (!rst && obi_req_o.req) begin
+        if (!system_rst && obi_req_o.req) begin
             assert (obi_req_o.a.region == ext_check_region)
                 else $fatal(1, "LM_obi_wrapper: region metadata/address mismatch");
             assert (obi_req_o.a.region.route.sram ==
@@ -471,7 +486,7 @@ module LM_obi_wrapper
     assign xbar_slv_gnt_in[0] = ~ext_pending | obi_resp_i.gnt;
 
     always_ff @(posedge clk) begin
-        if (rst) begin
+        if (system_rst) begin
             ext_pending   <= 1'b0;
             ext_pending_a <= '0;
             ext_order_wr_ptr <= '0;
@@ -528,7 +543,7 @@ module LM_obi_wrapper
 
     obi_cut dm_obi_cut (
         .clk      (clk),
-        .rst      (rst),
+        .rst      (system_rst),
         .sbr_req  (dm_cut_sbr_req),
         .sbr_resp (dm_cut_sbr_resp),
         .mgr_req  (dm_cut_mgr_req),
@@ -575,8 +590,10 @@ module LM_obi_wrapper
         .lock_mst     (2'd1),
         .lock_slv     (1'd0),
         .lock_gnt     (atomic_lock_gnt),
+        .quiesce_i    (quiesce),
+        .idle_o       (fabric_idle),
         .clk          (clk),
-        .rst          (rst)
+        .rst          (system_rst)
     );
 
     // -------------------------------------------------------------------------
@@ -584,18 +601,16 @@ module LM_obi_wrapper
     //
     // hartinfo for the LM hart (RV32, two debug scratch registers):
     //   nscratch  = 2  (dscratch0 / dscratch1)
-    //   dataaccess= 0  (CSR-based abstract data registers)
-    //   datasize  = 2  (data0 at CSR 0x380, data1 at 0x381)
-    //   dataaddr  = 0x380
-    //   → packed: { 8'h00, 4'h2, 3'b000, 1'b0, 4'h2, 12'h380 } = 32'h0020_2380
+    // Only a zero-based DM exposes memory shadows reachable via the
+    // signed 12-bit dataaddr. LM does not provide data0/data1 CSRs.
     // -------------------------------------------------------------------------
     localparam dm::hartinfo_t LM_HARTINFO = '{
         zero1     : '0,
         nscratch  : 4'h2,
         zero0     : '0,
-        dataaccess: 1'b0,
-        datasize  : 4'h2,
-        dataaddr  : 12'h380
+        dataaccess: (DM_BASE_ADDR == 0),
+        datasize  : (DM_BASE_ADDR == 0) ? 4'h2 : 4'h0,
+        dataaddr  : (DM_BASE_ADDR == 0) ? 12'h380 : 12'h0
     };
 
     if (ENABLE_DEBUG) begin : gen_debug
@@ -640,7 +655,7 @@ module LM_obi_wrapper
             .dmi_resp_ready_o (dmi_resp_ready),
             .dmi_resp_valid_i (dmi_resp_valid),
 
-            // JTAG signals — from external SimJTAG
+            // SimJTAG on the soft TAP. Gowin uses only TRST_N (high to run).
             .tck_i            (jtag_tck),
             .tms_i            (jtag_tms),
             .trst_ni          (jtag_trst_n),
@@ -657,10 +672,10 @@ module LM_obi_wrapper
             .clk_i              (clk),
             .rst_ni             (~rst),        // DM uses active-low reset
             .testmode_i         (1'b0),
-            .ndmreset_o         (ndmreset_o),
+            .ndmreset_o         (dm_ndmreset),
             .dmactive_o         (),            // not needed externally
             .debug_req_o        (dm_debug_req),
-            .unavailable_i      (1'b0),        // hart always available
+            .unavailable_i      (quiesce),
             .hartinfo_i         (LM_HARTINFO),
 
             // Slave port — DM register / program-buffer access via xbar slave 1
@@ -697,7 +712,7 @@ module LM_obi_wrapper
             .dmi_resp_o         (dmi_resp)
         );
     end else begin : gen_no_debug
-        assign ndmreset_o     = 1'b0;
+        assign dm_ndmreset    = 1'b0;
         assign dm_debug_req   = 1'b0;
 
         // JTAG TDO idle when debug is disabled
@@ -709,25 +724,13 @@ module LM_obi_wrapper
         assign dm_mst_wdata   = '0;
         assign dm_mst_be      = '0;
 
-        // Idle DM stub: gnt is registered (1-cycle latency) to break the
-        // combinational req → gnt path.  rvalid is asserted on the cycle
-        // after acceptance (registered req & gnt).  Because the demux holds
-        // req high until granted, acceptance always occurs on the cycle
-        // after gnt rises, and rvalid follows one cycle later — regardless
-        // of whether the master subsequently drops req.
-        // No real transactions target DM when debug is disabled, so the
-        // returned data is always zero.
-        logic dm_slv_accepted;
+        // Always ready, including for speculative IFU grants. Respond
+        // exactly once per accepted request on the manager side of the cut.
+        assign dm_slv_gnt = 1'b1;
         always_ff @(posedge clk) begin
-            if (rst) begin
-                dm_slv_gnt      <= 1'b0;
-                dm_slv_accepted <= 1'b0;
-            end else begin
-                dm_slv_gnt      <= xbar_slv_req_out[1];
-                dm_slv_accepted <= xbar_slv_req_out[1] & dm_slv_gnt;
-            end
+            if (system_rst) dm_slv_rvalid <= 1'b0;
+            else dm_slv_rvalid <= dm_cut_mgr_req.req;
         end
-        assign dm_slv_rvalid = dm_slv_accepted;
         assign dm_slv_rdata = '0;
     end
 

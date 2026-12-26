@@ -83,12 +83,16 @@ module obi_xbar
 
      // Optional multi-request exclusion sideband.  While lock_req is
      // asserted, requests from masters other than lock_mst are held away
-     // from lock_slv.  lock_gnt rises only after all previously accepted
+     // from lock_slv.  lock_gnt rises only after all previously presented
      // transactions for that slave have returned.
      input  logic               lock_req,
      input  logic [MST_W-1:0]   lock_mst,
      input  logic [SLV_W-1:0]   lock_slv,
      output logic               lock_gnt,
+
+     // Stop new offers during warm reset. The mux retains stalled offers.
+     input  logic               quiesce_i,
+     output logic               idle_o,
 
      input  logic clk,
      input  logic rst
@@ -112,6 +116,7 @@ module obi_xbar
     logic [SLV_W-1:0] lock_slv_q;
 
     assign lock_gnt = lock_active_q;
+    assign idle_o = &arb_idle;
 
     // A pending request immediately blocks competing new requests.  The
     // selected arbiter can therefore drain to idle without another master
@@ -201,7 +206,7 @@ module obi_xbar
                 ((lock_slv_q == SLV_W'(j)) && (lock_mst_q != MST_W'(i))) :
                 (lock_req && (lock_slv == SLV_W'(j)) &&
                  (lock_mst != MST_W'(i)));
-            assign arb_mst_req_in[i]     = ch_req_out[i][j] & ~lock_blocks_master;
+            assign arb_mst_req_in[i]     = ch_req_out[i][j] & ~lock_blocks_master & ~quiesce_i;
             assign arb_mst_a_in[i]       = ch_a_out[i][j];
             assign ch_gnt_in[i][j]       = arb_mst_gnt_out[i];
             assign ch_rvalid_in[i][j]    = arb_mst_rvalid_out[i];
