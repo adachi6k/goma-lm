@@ -9,6 +9,8 @@
 //
 // Protocol properties
 // ───────────────────
+// • Each target returns one response per grant, at least one clock later.
+//   A response concurrent with a grant must belong to an older request.
 // • Static priority arbitration: master[NUM_MASTERS-1] has the highest
 //   priority; master[0] has the lowest.
 // • A-channel gnt is fully combinational — zero added latency when only one
@@ -194,6 +196,13 @@ module obi_mux
     // -------------------------------------------------------------------------
     logic rsp_pop;
     assign rsp_pop = slv_rvalid_i & (cnt != '0);
+`ifndef SYNTHESIS
+    always @(posedge clk) begin
+        if (!rst && slv_rvalid_i)
+            assert (cnt != '0)
+                else $fatal(1, "obi_mux: response without earlier grant");
+    end
+`endif
 
     always_ff @(posedge clk) begin
         if (rst) begin

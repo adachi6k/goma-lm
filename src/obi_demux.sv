@@ -11,6 +11,8 @@
 //
 // Protocol properties
 // ───────────────────
+// • Each target returns one response per grant, at least one clock later.
+//   A response concurrent with a grant must belong to an older request.
 // • Responses are returned in request-issue order via a lightweight FIFO that
 //   records the target slave index for each in-flight transaction.
 // • To guarantee in-order response delivery without buffering, the demux uses
@@ -183,6 +185,15 @@ module obi_demux
     // -------------------------------------------------------------------------
     logic rsp_rvalid;
     assign rsp_rvalid = (cnt != '0) & slv_rvalid_i[id_fifo[rd_ptr]];
+`ifndef SYNTHESIS
+    for (genvar j = 0; j < NUM_SLAVES; j++) begin : gen_response_contract
+        always @(posedge clk) begin
+            if (!rst && slv_rvalid_i[j])
+                assert (cnt != '0 && cur_slave_q == SLV_W'(j))
+                    else $fatal(1, "obi_demux: response without earlier grant on target %0d", j);
+        end
+    end
+`endif
 
     always_ff @(posedge clk) begin
         if (rst) begin

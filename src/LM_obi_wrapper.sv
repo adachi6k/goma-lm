@@ -114,6 +114,8 @@ module LM_obi_wrapper
      )
     (
      // Merged OBI master port (output to main memory / MMIO — xbar slave 0)
+     // One ordered response per transfer, including writes. The earliest
+     // response is the clock after req && gnt, even for always-ready SRAM.
      output obi_pkg::obi_req_t  obi_req_o,
      input  obi_pkg::obi_resp_t obi_resp_i,
 
@@ -454,6 +456,9 @@ module LM_obi_wrapper
     lm_region_pkg::request_attr_t ext_check_region;
     assign ext_check_region = lm_region_pkg::decode(obi_req_o.a.addr, REGIONS);
     always @(posedge clk) begin
+        if (!system_rst && obi_resp_i.rvalid)
+            assert (ext_order_count != '0)
+                else $fatal(1, "LM_obi_wrapper: external response without earlier grant");
         if (!system_rst && obi_req_o.req) begin
             assert (obi_req_o.a.region == ext_check_region)
                 else $fatal(1, "LM_obi_wrapper: region metadata/address mismatch");

@@ -55,7 +55,9 @@ CPUの再開時に先頭のフェッチを受け取れるようにします。
 ## OBI integration / 接続仕様
 
 - [LM_obi_wrapper](src/LM_obi_wrapper.sv) と [obi_cut](src/obi_cut.sv) を接続します。
-  [OBI型定義](src/obi_pkg.sv) の `req && gnt` で受理し、書き込みにも応答を返します。
+  [OBI型定義](src/obi_pkg.sv) の `req && gnt` で受理します。各ターゲットは読み書きともに
+  受理の**次のクロック以降**に `rvalid` を受理順に1回ずつ返してください。
+  受理と同じクロックに返せるのは、それより前に受理した要求への応答だけです。
 - ScreenVのSRAMは `0x20000000` 起点の64 KiBです。RV32IM、M/Uモード、
   PMAと精密なメモリアクセスを有効にし、A、B、Zicondは無効にします。
   [最小テストベンチ](tb/tb_screenv_obi.sv)で接続例を確認できます。
