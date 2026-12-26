@@ -669,6 +669,31 @@ module LM_obi_wrapper
             .tdo_oe_o         (jtag_tdo_oe)
         );
 
+        // PULP keeps its SBA request asserted until grant, but drives the
+        // payload from live CSRs which dmactive can clear in the meantime.
+        // Save the first stalled offer before routing and snooping. Only
+        // the DM's own reset cancels it: ndmreset can itself block grant.
+        typedef struct packed {
+            logic [31:0] addr;
+            logic        we;
+            logic [31:0] wdata;
+            logic [3:0]  be;
+        } sba_payload_t;
+        sba_payload_t sba_live, sba_saved_q;
+        logic sba_held_q;
+
+        always_ff @(posedge clk) begin
+            if (rst) begin
+                sba_held_q <= 1'b0;
+            end else begin
+                sba_held_q <= dm_mst_req && !xbar_mst_gnt_out[2];
+                if (!sba_held_q && dm_mst_req && !xbar_mst_gnt_out[2])
+                    sba_saved_q <= sba_live;
+            end
+        end
+        assign {dm_mst_addr, dm_mst_we, dm_mst_wdata, dm_mst_be} =
+            sba_held_q ? sba_saved_q : sba_live;
+
         dm_obi_top #(
             .NrHarts      (1),
             .BusWidth     (32),
@@ -697,10 +722,10 @@ module LM_obi_wrapper
 
             // Master port — DM system-bus access via xbar master 2
             .master_req_o       (dm_mst_req),
-            .master_addr_o      (dm_mst_addr),
-            .master_we_o        (dm_mst_we),
-            .master_wdata_o     (dm_mst_wdata),
-            .master_be_o        (dm_mst_be),
+            .master_addr_o      (sba_live.addr),
+            .master_we_o        (sba_live.we),
+            .master_wdata_o     (sba_live.wdata),
+            .master_be_o        (sba_live.be),
             .master_gnt_i       (xbar_mst_gnt_out[2]),
             .master_rvalid_i    (xbar_mst_rvalid_out[2]),
             .master_err_i       (xbar_mst_err_out[2]),

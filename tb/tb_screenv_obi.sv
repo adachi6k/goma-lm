@@ -112,6 +112,8 @@ module tb_screenv_obi;
     endtask
 
     localparam logic [31:0] SBA_ADDR = RAM + 32'hff00;
+    localparam logic [31:0] BYTE_ADDR = SBA_ADDR + 1;
+    bit byte_granted, byte_written, byte_replied;
     bit stall = 1, testing_reset = 1;
     int unsigned fetches, fetch_replies, writes, write_replies, transfers;
     assert property (@(posedge clk) disable iff (rst)
@@ -128,6 +130,17 @@ module tb_screenv_obi;
                 writes != 1 || write_replies != 1 || transfers != fetches + writes ||
                 !lm.lm_core.rst || !lm.u_obi_xbar.rst))
                 $fatal(1, "reset before all CPU and SBA transfers drained");
+        end else if (!rst) begin
+            if (lm.xbar_mst_gnt_out[2]) begin
+                if (byte_granted || !lm.reservation_snoop_valid ||
+                    lm.reservation_snoop_addr != BYTE_ADDR || lm.reservation_snoop_strb != 4'b0010)
+                    $fatal(1, "wrong or duplicate SBA grant after dmactive clear");
+                byte_granted <= 1;
+            end
+            if (lm.xbar_mst_rvalid_out[2]) begin
+                if (!byte_written || byte_replied) $fatal(1, "unexpected SBA response");
+                byte_replied <= 1;
+            end
         end
     end
 
@@ -158,9 +171,22 @@ module tb_screenv_obi;
         if (mem[SBA_ADDR[15:2]] != 32'hbad0_cafe) $fatal(1, "SBA write lost");
         repeat (2) @(negedge clk);
         if (!lm.ndmreset_o) $fatal(1, "reset dropped before debugger release");
+        // While ndmreset blocks new grants, issue a byte write. Clearing
+        // dmactive releases reset and clears the live SBA CSRs together.
+        dmi_write(7'h38, 0);
+        dmi_write(7'h39, BYTE_ADDR);
+        dmi_write(7'h3c, 32'h5a);
+        if (!lm.ndmreset_o || !lm.dm_mst_req || lm.xbar_mst_gnt_out[2] ||
+            !lm.dm_mst_we || lm.dm_mst_addr != BYTE_ADDR || lm.dm_mst_be != 4'b0010 ||
+            lm.dm_mst_wdata != 32'h5a00)
+            $fatal(1, "missing ungranted SBA byte write during reset");
         testing_reset = 0;
-        dmi_write(7'h10, 1);
-        if (lm.ndmreset_o) $fatal(1, "debugger did not release reset");
+        stall = 1;
+        dmi_write(7'h10, 0);
+        if (lm.gen_debug.u_dm_obi_top.dmactive_o || lm.ndmreset_o)
+            $fatal(1, "dmactive clear did not release reset");
+        @(negedge clk);
+        stall = 0;
         $display("PASS ScreenV debugger reset after stalled fetch and SBA write");
     end
 
@@ -177,6 +203,11 @@ module tb_screenv_obi;
                     $fatal(1, "bad SBA transfer");
                 mem[addr[15:2]] <= bus.a.wdata;
             end else data <= 32'h0000_0013; // NOP until the supervised restart
+        end else if (bus.req && result.gnt && bus.a.we && addr == BYTE_ADDR) begin
+            if (!byte_granted || byte_written || bus.a.be != 4'b0010 || bus.a.wdata != 32'h5a00)
+                $fatal(1, "bad SBA byte write after dmactive clear");
+            mem[addr[15:2]][15:8] <= bus.a.wdata[15:8];
+            byte_written <= 1;
         end else if (bus.req && result.gnt) begin
             if (!fetched && (addr != RAM || bus.a.we)) $fatal(1, "Bad reset fetch");
             fetched <= 1;
@@ -184,6 +215,8 @@ module tb_screenv_obi;
                 if (!stored || !loaded || !bus.a.we || bus.a.be != 4'hf ||
                     bus.a.wdata != 42) $fatal(1, "Bad report or missing SRAM traffic");
                 if (!stub_returned) $fatal(1, "no disabled DM fetch response");
+                if (!byte_replied || mem[SBA_ADDR[15:2]] != 32'hbad0_5afe)
+                    $fatal(1, "lost SBA byte write across dmactive clear");
                 $display("PASS ScreenV OBI: SRAM store/load and MMIO report 42");
                 $finish;
             end else if ((addr & MASK) != RAM) begin
