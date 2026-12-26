@@ -36,7 +36,6 @@ vendor/pulp-platform/riscv-dbg/src/dm_csrs.sv
 vendor/pulp-platform/riscv-dbg/src/dm_mem.sv
 vendor/pulp-platform/riscv-dbg/src/dm_sba.sv
 vendor/pulp-platform/riscv-dbg/src/dm_top.sv
-vendor/pulp-platform/riscv-dbg/src/dm_obi_top.sv
 target/fpga_common/jtag/GW_JTAG.sv
 target/fpga_common/jtag/gowin_jtag_shim.sv
 target/fpga_common/jtag/dmi_jtag.sv

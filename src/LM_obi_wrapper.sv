@@ -5,7 +5,7 @@
 // =============================================================================
 // LM_obi_wrapper — LM RISC-V core with integrated riscv-dbg Debug Module
 //
-// Combines the LM core, the PULP riscv-dbg Debug Module (dm_obi_top), and an
+// Combines the LM core, the PULP riscv-dbg Debug Module (dm_top), and an
 // internal OBI crossbar (3 masters × 2 slaves):
 //
 //   Masters
@@ -26,7 +26,7 @@
 //   │  ├─ iaddr/ireq ──→ mst[0] ─┐                                         │
 //   │  │                          ├─ obi_xbar(3×2) ─┬─ slv[0] → obi_req_o  │
 //   │  └─ daddr/dreq ──→ mst[1] ─┤                  └─ slv[1] ─┐           │
-//   │                             │   DM (dm_obi_top)            │           │
+//   │                             │   DM (dm_top)                │           │
 //   │                             │   ├─ master(SBA) ─→ mst[2] ─┘           │
 //   │  debug_req ← dm_debug_req ──┤   └─ slave(reg)  ←─ slv[1]             │
 //   └───────────────────────────────────────────────────────────────────────┘
@@ -34,7 +34,7 @@
 // Debug / JTAG Interface
 // ──────────────────────
 // When ENABLE_DEBUG = 1, the wrapper integrates both the PULP riscv-dbg
-// Debug Module (dm_obi_top) and the JTAG DTM (dmi_jtag).
+// Debug Module (dm_top) and the JTAG DTM (dmi_jtag).
 // The PULP soft TAP accepts SimJTAG remote_bitbang in simulation. The
 // bundled Gowin bridge uses GW_JTAG USER chains instead: TCK/TMS/TDI
 // inputs are ignored, TDO is zero. Hold jtag_trst_n high for hardware debug.
@@ -53,7 +53,7 @@
 //   ENABLE_BTB       1 = enable the branch target buffer; 0 = static
 //                    backward-branch prediction only.
 //   ENABLE_ZICOND    1 = enable Zicond extension (czero.eqz/czero.nez); 0 = disable.
-//   ENABLE_DEBUG     1 = instantiate riscv-dbg (dm_obi_top + dmi_jtag);
+//   ENABLE_DEBUG     1 = instantiate riscv-dbg (dm_top + dmi_jtag);
 //                    0 = replace it with an idle stub while keeping the
 //                    same top-level interface and OBI xbar.
 //   MAX_OUTSTANDING  Maximum in-flight OBI transactions (power-of-2).
@@ -293,7 +293,7 @@ module LM_obi_wrapper
         .dm_halt_addr       (DM_HALT_ADDR),
         .dm_exception_addr  (DM_EXCEPTION_ADDR),
         .debug_halted       (),  // halted state communicated to DM via dm_mem
-        .debug_resuming     (),  // not needed by dm_obi_top in this integration
+        .debug_resuming     (),  // not needed by dm_top in this integration
         .clk                (clk),
         .rst                (nn_system_rst)
     );
@@ -357,7 +357,7 @@ module LM_obi_wrapper
     assign drdata  = xbar_mst_rdata_out[1];
     assign derror  = xbar_mst_err_out[1];
 
-    // DM system-bus-access channel — driven by dm_obi_top master port
+    // DM system-bus-access channel — driven by dm_top master port
     logic        dm_mst_req;
     logic [31:0] dm_mst_addr;
     logic        dm_mst_we;
@@ -529,7 +529,7 @@ module LM_obi_wrapper
     assign xbar_slv_rdata_in[0]  = obi_resp_i.rdata;
     assign xbar_slv_err_in[0]    = obi_resp_i.err;
 
-    // Slave 1 — DM registers/program-buffer (driven by dm_obi_top slave port)
+    // Slave 1 — DM registers/program-buffer (driven by dm_top slave port)
     logic        dm_slv_gnt;
     logic        dm_slv_rvalid;
     logic [31:0] dm_slv_rdata;
@@ -540,6 +540,14 @@ module LM_obi_wrapper
 
     assign dm_cut_sbr_req.req = xbar_slv_req_out[1];
     assign dm_cut_sbr_req.a   = xbar_slv_a_out[1];
+
+    // dm_top always accepts a slave request and returns data one cycle
+    // later. The disabled stub uses the same timing on this side of the cut.
+    assign dm_slv_gnt = 1'b1;
+    always_ff @(posedge clk) begin
+        if (nn_system_rst) dm_slv_rvalid <= 1'b0;
+        else dm_slv_rvalid <= dm_cut_mgr_req.req;
+    end
 
     assign dm_cut_mgr_resp.gnt    = dm_slv_gnt;
     assign dm_cut_mgr_resp.rvalid = dm_slv_rvalid;
@@ -602,7 +610,7 @@ module LM_obi_wrapper
     );
 
     // -------------------------------------------------------------------------
-    // Debug Module — PULP riscv-dbg dm_obi_top (OBI-compatible wrapper)
+    // Debug Module — PULP riscv-dbg dm_top with LM OBI handshakes
     //
     // hartinfo for the LM hart (RV32, two debug scratch registers):
     //   nscratch  = 2  (dscratch0 / dscratch1)
@@ -619,7 +627,7 @@ module LM_obi_wrapper
     };
 
     if (ENABLE_DEBUG) begin : gen_debug
-        // Internal DMI wires between dmi_jtag and dm_obi_top
+        // Internal DMI wires between dmi_jtag and dm_top
         dm::dmi_req_t  dmi_req;
         dm::dmi_resp_t dmi_resp;
         logic          dmi_req_valid;
@@ -650,7 +658,7 @@ module LM_obi_wrapper
             .rst_ni           (~rst),
             .testmode_i       (1'b0),
 
-            // DMI output → dm_obi_top
+            // DMI output → dm_top
             .dmi_rst_no       (dmi_rst_n),
             .dmi_req_o        (dmi_req),
             .dmi_req_valid_o  (dmi_req_valid),
@@ -694,15 +702,39 @@ module LM_obi_wrapper
         assign {dm_mst_addr, dm_mst_we, dm_mst_wdata, dm_mst_be} =
             nn_sba_held_q ? nn_sba_saved_q : nn_sba_live;
 
-        dm_obi_top #(
+        // Acknowledge once, on the first edge where the hart samples
+        // reset. The DM request can end before the fabric finishes draining.
+        logic nn_ndmreset_q;
+        always_ff @(posedge clk) begin
+            if (rst) nn_ndmreset_q <= 1'b0;
+            else nn_ndmreset_q <= ndmreset_o;
+        end
+
+        // The pinned DM checks transfer before aarpostincrement. Mask the
+        // transfer on unsupported Access Register commands so dm_mem returns
+        // CmdErrNotSupported without running the transfer or postexec. Keep
+        // the rejected command in the DM for any subsequent autoexec.
+        dm::dmi_req_t nn_dm_req;
+        dm::ac_ar_cmd_t nn_access_reg;
+        assign nn_access_reg = dm::ac_ar_cmd_t'(dmi_req.data[23:0]);
+        always_comb begin
+            nn_dm_req = dmi_req;
+            if (dmi_req.op == dm::DTM_WRITE && {1'b0, dmi_req.addr} == dm::Command &&
+                dmi_req.data[31:24] == dm::AccessRegister && nn_access_reg.aarpostincrement)
+                nn_dm_req.data[17] = 1'b0;  // transfer
+        end
+
+        dm_top #(
             .NrHarts      (1),
             .BusWidth     (32),
             .DmBaseAddress(int'(DM_BASE_ADDR))
-        ) u_dm_obi_top (
+        ) u_dm_top (
             .clk_i              (clk),
             .rst_ni             (~rst),        // DM uses active-low reset
             .testmode_i         (1'b0),
+            .next_dm_addr_i     ('0),
             .ndmreset_o         (nn_dm_ndmreset),
+            .ndmreset_ack_i     (ndmreset_o && !nn_ndmreset_q),
             .dmactive_o         (),            // not needed externally
             .debug_req_o        (dm_debug_req),
             .unavailable_i      (nn_quiesce),
@@ -710,33 +742,29 @@ module LM_obi_wrapper
 
             // Slave port — DM register / program-buffer access via xbar slave 1
             .slave_req_i        (dm_cut_mgr_req.req),
-            .slave_gnt_o        (dm_slv_gnt),
             .slave_we_i         (dm_cut_mgr_req.a.we),
             .slave_addr_i       (dm_cut_mgr_req.a.addr),
             .slave_be_i         (dm_cut_mgr_req.a.be),
             .slave_wdata_i      (dm_cut_mgr_req.a.wdata),
-            .slave_aid_i        (1'b0),        // no transaction IDs in this OBI impl
-            .slave_rvalid_o     (dm_slv_rvalid),
             .slave_rdata_o      (dm_slv_rdata),
-            .slave_rid_o        (),            // not used
 
             // Master port — DM system-bus access via xbar master 2
             .master_req_o       (dm_mst_req),
-            .master_addr_o      (nn_sba_live.addr),
+            .master_add_o       (nn_sba_live.addr),
             .master_we_o        (nn_sba_live.we),
             .master_wdata_o     (nn_sba_live.wdata),
             .master_be_o        (nn_sba_live.be),
             .master_gnt_i       (xbar_mst_gnt_out[2]),
-            .master_rvalid_i    (xbar_mst_rvalid_out[2]),
-            .master_err_i       (xbar_mst_err_out[2]),
-            .master_other_err_i (1'b0),
-            .master_rdata_i     (xbar_mst_rdata_out[2]),
+            .master_r_valid_i   (xbar_mst_rvalid_out[2]),
+            .master_r_err_i     (xbar_mst_err_out[2]),
+            .master_r_other_err_i(1'b0),
+            .master_r_rdata_i   (xbar_mst_rdata_out[2]),
 
             // DMI — internal wires from dmi_jtag
             .dmi_rst_ni         (dmi_rst_n),
             .dmi_req_valid_i    (dmi_req_valid),
             .dmi_req_ready_o    (dmi_req_ready),
-            .dmi_req_i          (dmi_req),
+            .dmi_req_i          (nn_dm_req),
             .dmi_resp_valid_o   (dmi_resp_valid),
             .dmi_resp_ready_i   (dmi_resp_ready),
             .dmi_resp_o         (dmi_resp)
@@ -754,13 +782,6 @@ module LM_obi_wrapper
         assign dm_mst_wdata   = '0;
         assign dm_mst_be      = '0;
 
-        // Always ready, including for speculative IFU grants. Respond
-        // exactly once per accepted request on the manager side of the cut.
-        assign dm_slv_gnt = 1'b1;
-        always_ff @(posedge clk) begin
-            if (nn_system_rst) dm_slv_rvalid <= 1'b0;
-            else dm_slv_rvalid <= dm_cut_mgr_req.req;
-        end
         assign dm_slv_rdata = '0;
     end
 

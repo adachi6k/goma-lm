@@ -22,9 +22,10 @@ module GW_JTAG (
         #4;
     endtask
 
-    task automatic write_dmi(input logic [6:0] address, input logic [31:0] value);
+    task automatic scan_dmi(input logic [6:0] address, input logic [31:0] value,
+                            input dm::dtm_op_e op);
         logic [40:0] request;
-        request = {address, value, dm::DTM_WRITE};
+        request = {address, value, op};
         // In negedge mode the final address bit arrives at shift-done.
         shift_dr_capture_dr_o = 1;
         cycle();
@@ -55,7 +56,7 @@ module tb_screenv_obi;
         $readmemh(image, mem);
         repeat (5) @(negedge clk);
         rst = 0;
-        repeat (2000) @(posedge clk);
+        repeat (4000) @(posedge clk);
         $fatal(1, "No valid ScreenV report");
     end
 
@@ -106,9 +107,20 @@ module tb_screenv_obi;
     end
 
     task automatic dmi_write(input logic [6:0] address, input logic [31:0] value);
-        lm.gen_debug.u_dmi_jtag.u_jtag.u_gw_jtag.write_dmi(address, value);
+        lm.gen_debug.u_dmi_jtag.u_jtag.u_gw_jtag.scan_dmi(address, value, dm::DTM_WRITE);
         if (lm.gen_debug.u_dmi_jtag.error_q != 0)
             $fatal(1, "DMI write failed at %h", address);
+    endtask
+
+    // Read through the USER2 bridge and check the completed DTM response.
+    task automatic check_dmi(input logic [6:0] address, input logic [31:0] mask,
+                             input logic [31:0] expected);
+        lm.gen_debug.u_dmi_jtag.u_jtag.u_gw_jtag.scan_dmi(address, 0, dm::DTM_READ);
+        if (lm.gen_debug.u_dmi_jtag.error_q != 0 ||
+            lm.gen_debug.u_dmi_jtag.dmi_resp_pending_q ||
+            (lm.gen_debug.u_dmi_jtag.data_q & mask) !== expected)
+            $fatal(1, "DMI %h got %h mask %h expected %h", address,
+                   lm.gen_debug.u_dmi_jtag.data_q, mask, expected);
     endtask
 
     localparam logic [31:0] SBA_ADDR = RAM + 32'hff00;
@@ -153,6 +165,13 @@ module tb_screenv_obi;
         offered = bus.a;
         if (offered.we || offered.addr != RAM) $fatal(1, "missing stalled reset fetch");
         dmi_write(7'h10, 1);
+        dmi_write(7'h10, 32'h1000_0001); // acknowledge power-on reset
+        check_dmi(7'h11, 32'h000c_0000, 0);
+        // Unsupported post-increment must fail before attempting a transfer.
+        dmi_write(7'h17, 32'h002a_1005);
+        check_dmi(7'h16, 32'h1700, 32'h200);
+        dmi_write(7'h16, 32'h700);
+        check_dmi(7'h16, 32'h1700, 0);
         dmi_write(7'h38, 32'h0004_0000);
         dmi_write(7'h39, SBA_ADDR);
         dmi_write(7'h3c, 32'hbad0_cafe);
@@ -160,6 +179,7 @@ module tb_screenv_obi;
             !lm.xbar_slv_a_out[0].we || lm.xbar_slv_a_out[0].addr != SBA_ADDR)
             $fatal(1, "SBA write did not stall behind outstanding CPU fetches");
         dmi_write(7'h10, 3);
+        check_dmi(7'h11, 32'h000c_0000, 0); // drain pending, no hart reset yet
         repeat (4) begin
             @(negedge clk);
             if (!lm.nn_dm_ndmreset || lm.ndmreset_o || !bus.req || bus.a !== offered ||
@@ -171,6 +191,10 @@ module tb_screenv_obi;
         if (mem[SBA_ADDR[15:2]] != 32'hbad0_cafe) $fatal(1, "SBA write lost");
         repeat (2) @(negedge clk);
         if (!lm.ndmreset_o) $fatal(1, "reset dropped before debugger release");
+        check_dmi(7'h11, 32'h000c_0000, 32'h000c_0000);
+        // A held reset is one event. Acknowledging it must not re-arm it.
+        dmi_write(7'h10, 32'h1000_0003);
+        check_dmi(7'h11, 32'h000c_0000, 0);
         // While ndmreset blocks new grants, issue a byte write. Clearing
         // dmactive releases reset and clears the live SBA CSRs together.
         dmi_write(7'h38, 0);
@@ -183,7 +207,7 @@ module tb_screenv_obi;
         testing_reset = 0;
         stall = 1;
         dmi_write(7'h10, 0);
-        if (lm.gen_debug.u_dm_obi_top.dmactive_o || lm.ndmreset_o)
+        if (lm.gen_debug.u_dm_top.dmactive_o || lm.ndmreset_o)
             $fatal(1, "dmactive clear did not release reset");
         @(negedge clk);
         stall = 0;

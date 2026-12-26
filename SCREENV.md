@@ -43,9 +43,17 @@ JTAG接続時はScreenV側の `fpga/console138k/openocd.cfg` を使います。
 Gowin版は `GW_JTAG` のUSERチェーンを使います。`jtag_trst_n` はHighに固定します。
 外部TCK/TMS/TDI入力は無視され、TDO出力は常にLowです。
 
+### デバッガからのレジスタアクセス
+
+レジスタ番号の自動増分（`aarpostincrement`）には対応していません。
+指定した場合は読み書きも `postexec` も実行せず、`abstractcs.cmderr` に 2 を返します。
+エラーをクリアし、レジスタ番号を明示してアクセスしてください。
+
 ### デバッガからのリセット
 
 ラッパーはOBI転送の完了を待ってCPUとバスをリセットし、その間もDMとDTMは動作します。
+DM は CPU がリセットを受ける最初のクロックで `havereset` を記録します。
+新しいリセットを確認するには、要求前に `ackhavereset` で以前の記録を消してください。
 `ndmreset_o` は周辺回路向けです。ラッパーの `rst` に戻すとデバッグ接続が切れます。
 ScreenV `7dcbcd68` の `screenv_probe.sv` でJTAGを使う場合は、ラッパーの
 `.rst(cpu_rst)` を `.rst(rst || loading)` に変更してください。
