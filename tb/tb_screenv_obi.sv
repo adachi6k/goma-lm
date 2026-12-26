@@ -1,4 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
+// Model only the Gowin USER2 primitive. Exercise the shipped shim, DTM,
+// clock crossing, Debug Module and SBA logic without a vendor simulator.
+module GW_JTAG (
+    input wire tck_pad_i, tms_pad_i, tdi_pad_i,
+    output wire tdo_pad_o,
+    output bit tck_o = 1, tdi_o,
+    output wire test_logic_reset_o, run_test_idle_er1_o, run_test_idle_er2_o,
+    output bit shift_dr_capture_dr_o,
+    output wire pause_dr_o, update_dr_o, enable_er1_o, enable_er2_o,
+    input wire tdo_er1_i, tdo_er2_i
+);
+    assign {tdo_pad_o, test_logic_reset_o, run_test_idle_er1_o,
+            pause_dr_o, update_dr_o, enable_er1_o} = '0;
+    assign enable_er2_o = 1'b1;
+    assign run_test_idle_er2_o = !shift_dr_capture_dr_o;
+
+    task automatic cycle(input bit serial = 0);
+        tdi_o = serial;
+        #3 tck_o = 0;
+        #7 tck_o = 1;
+        #4;
+    endtask
+
+    task automatic write_dmi(input logic [6:0] address, input logic [31:0] value);
+        logic [40:0] request;
+        request = {address, value, dm::DTM_WRITE};
+        // In negedge mode the final address bit arrives at shift-done.
+        shift_dr_capture_dr_o = 1;
+        cycle();
+        for (int i = 0; i < 40; i++) cycle(request[i]);
+        shift_dr_capture_dr_o = 0;
+        cycle(request[40]);
+        repeat (16) cycle();
+    endtask
+endmodule
+
 // Minimal ScreenV bus fixture. No graphics RTL or FPGA tools required.
 module tb_screenv_obi;
     import lm_fpga_region_pkg::*;
@@ -33,13 +69,14 @@ module tb_screenv_obi;
         .SRAM_BASE(RAM), .SRAM_MASK(MASK), .REGIONS(MAP)
     ) lm (
         .clk, .rst, .obi_req_o(cpu), .obi_resp_i(resp),
-        // Non-JTAG fixture only. Keep TRST_N high for Gowin hardware debug.
-        .jtag_tck(1'b0), .jtag_tms(1'b0), .jtag_tdi(1'b0), .jtag_trst_n(1'b0),
+        // Hardware uses the internal USER chains. Release TRST_N after POR.
+        .jtag_tck(1'b0), .jtag_tms(1'b0), .jtag_tdi(1'b0), .jtag_trst_n(!rst),
         .jtag_tdo(), .ndmreset_o(), .mtime_irq(1'b0), .mtime_stop(),
         .mexternal_irq(1'b0), .msoftware_irq(1'b0), .sexternal_irq(1'b0),
         .mtime_value(64'b0)
     );
-    obi_cut cut (.clk, .rst, .sbr_req(cpu), .sbr_resp(resp),
+    wire peripheral_rst = rst || lm.ndmreset_o;
+    obi_cut cut (.clk, .rst(peripheral_rst), .sbr_req(cpu), .sbr_resp(resp),
                  .mgr_req(bus), .mgr_resp(result));
 
     // Fetch from the disabled DM window through the real OBI cut.
@@ -68,14 +105,79 @@ module tb_screenv_obi;
             $fatal(1, "incorrect debug data window in hartinfo");
     end
 
+    task automatic dmi_write(input logic [6:0] address, input logic [31:0] value);
+        lm.gen_debug.u_dmi_jtag.u_jtag.u_gw_jtag.write_dmi(address, value);
+        if (lm.gen_debug.u_dmi_jtag.error_q != 0)
+            $fatal(1, "DMI write failed at %h", address);
+    endtask
+
+    localparam logic [31:0] SBA_ADDR = RAM + 32'hff00;
+    bit stall = 1, testing_reset = 1;
+    int unsigned fetches, fetch_replies, writes, write_replies, transfers;
+    assert property (@(posedge clk) disable iff (rst)
+        bus.req && !result.gnt |=> bus.req && $stable(bus.a))
+        else $fatal(1, "external offer changed before acceptance");
+    always_ff @(posedge clk) begin
+        if (!rst && testing_reset) begin
+            if (lm.xbar_mst_gnt_out[0]) fetches <= fetches + 1;
+            if (lm.xbar_mst_rvalid_out[0]) fetch_replies <= fetch_replies + 1;
+            if (lm.dm_sba_ext_write_accept) writes <= writes + 1;
+            if (lm.xbar_mst_rvalid_out[2]) write_replies <= write_replies + 1;
+            if (bus.req && result.gnt) transfers <= transfers + 1;
+            if (lm.ndmreset_o && (stall || fetches == 0 || fetch_replies != fetches ||
+                writes != 1 || write_replies != 1 || transfers != fetches + writes ||
+                !lm.lm_core.rst || !lm.u_obi_xbar.rst))
+                $fatal(1, "reset before all CPU and SBA transfers drained");
+        end
+    end
+
+    initial begin : debug_reset
+        obi_pkg::obi_a_t offered;
+        repeat (3) lm.gen_debug.u_dmi_jtag.u_jtag.u_gw_jtag.cycle();
+        wait (!rst);
+        repeat (16) lm.gen_debug.u_dmi_jtag.u_jtag.u_gw_jtag.cycle();
+        while (!bus.req) @(negedge clk);
+        offered = bus.a;
+        if (offered.we || offered.addr != RAM) $fatal(1, "missing stalled reset fetch");
+        dmi_write(7'h10, 1);
+        dmi_write(7'h38, 32'h0004_0000);
+        dmi_write(7'h39, SBA_ADDR);
+        dmi_write(7'h3c, 32'hbad0_cafe);
+        if (writes != 1 || !lm.xbar_slv_req_out[0] || lm.xbar_slv_gnt_in[0] ||
+            !lm.xbar_slv_a_out[0].we || lm.xbar_slv_a_out[0].addr != SBA_ADDR)
+            $fatal(1, "SBA write did not stall behind outstanding CPU fetches");
+        dmi_write(7'h10, 3);
+        repeat (4) begin
+            @(negedge clk);
+            if (!lm.dm_ndmreset || lm.ndmreset_o || !bus.req || bus.a !== offered ||
+                fetches == 0 || fetch_replies != 0 || writes != 1 || write_replies != 0)
+                $fatal(1, "stalled fetch or SBA ownership lost during reset request");
+        end
+        stall = 0;
+        while (!lm.ndmreset_o) @(negedge clk);
+        if (mem[SBA_ADDR[15:2]] != 32'hbad0_cafe) $fatal(1, "SBA write lost");
+        repeat (2) @(negedge clk);
+        if (!lm.ndmreset_o) $fatal(1, "reset dropped before debugger release");
+        testing_reset = 0;
+        dmi_write(7'h10, 1);
+        if (lm.ndmreset_o) $fatal(1, "debugger did not release reset");
+        $display("PASS ScreenV debugger reset after stalled fetch and SBA write");
+    end
+
     bit fetched, stored, loaded;
     logic valid;
     logic [31:0] data;
     wire [31:0] addr = bus.a.addr;
-    assign result = '{gnt: !rst, rvalid: valid, rdata: data, err: 1'b0};
+    assign result = '{gnt: !peripheral_rst && !stall, rvalid: valid, rdata: data, err: 1'b0};
     always_ff @(posedge clk) begin
         valid <= bus.req && result.gnt;
-        if (bus.req && result.gnt) begin
+        if (bus.req && result.gnt && testing_reset) begin
+            if (bus.a.we) begin
+                if (addr != SBA_ADDR || bus.a.wdata != 32'hbad0_cafe || bus.a.be != 4'hf)
+                    $fatal(1, "bad SBA transfer");
+                mem[addr[15:2]] <= bus.a.wdata;
+            end else data <= 32'h0000_0013; // NOP until the supervised restart
+        end else if (bus.req && result.gnt) begin
             if (!fetched && (addr != RAM || bus.a.we)) $fatal(1, "Bad reset fetch");
             fetched <= 1;
             if (addr == REPORT) begin

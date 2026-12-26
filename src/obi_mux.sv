@@ -13,8 +13,8 @@
 //   A response concurrent with a grant must belong to an older request.
 // • Static priority arbitration: master[NUM_MASTERS-1] has the highest
 //   priority; master[0] has the lowest.
-// • A-channel gnt is fully combinational — zero added latency when only one
-//   initiator is active.
+// • A free skid buffer accepts the winning request even if the target
+//   stalls. A buffered request receives no second upstream grant.
 // • R-channel responses are returned to the correct initiator in acceptance
 //   order via a lightweight FIFO that records the winning master index for
 //   each in-flight transaction.
@@ -30,15 +30,8 @@ module obi_mux
     #(
       parameter int unsigned NUM_MASTERS     = 2,
       parameter int unsigned MAX_OUTSTANDING = 8,
-      // Per-master speculative grant flag.
-      // When FAST_GNT[i]=1, master i's grant is computed as
-      //   mst_req_i[i] & no_higher_req & ~fifo_full
-      // instead of the usual
-      //   mst_req_i[i] & no_higher_req & ~fifo_full & slv_gnt_i.
-      // This is safe only when the slave always returns gnt=1 for that master
-      // (e.g., IFU fetching instructions from SRAM).  It breaks the long
-      // combinatorial path:  ex_lsaddr → OBI crossbar → slv_gnt → mst_gnt_o[IFU]
-      // which is a structural false path (mutual exclusion via no_higher_req).
+      // Legacy always-ready contract (e.g., IFU to SRAM). Check it in
+      // simulation. The buffer decouples every grant from target readiness.
       parameter logic [NUM_MASTERS-1:0] FAST_GNT = '0
      )
     (
@@ -126,7 +119,6 @@ module obi_mux
     // -------------------------------------------------------------------------
     logic                    slv_req_valid_out;
     obi_pkg::obi_a_t         slv_req_payload_out;
-    logic                    sel_gnt;
     logic                    a_accepted;
 
     assign slv_req_valid_out = any_req & ~fifo_full;
@@ -155,17 +147,27 @@ module obi_mux
         end
     end
 `ifndef SYNTHESIS
-    assert property (@(posedge clk) disable iff (rst)
-        slv_req_o && !slv_gnt_i |=> slv_req_o && $stable(slv_a_o));
+    // Sample locally. Sampling the parent unpacked grant array through
+    // a concurrent assertion breaks multi-instance Verilator builds.
+    logic stalled_q;
+    obi_pkg::obi_a_t stalled_a_q;
+    always_ff @(posedge clk) begin
+        if (!rst && stalled_q)
+            assert (slv_req_o && slv_a_o == stalled_a_q)
+                else $fatal(1, "obi_mux: stalled request changed");
+        stalled_q <= !rst && slv_req_o && !slv_gnt_i;
+        stalled_a_q <= slv_a_o;
+    end
 `endif
 
-    assign sel_gnt    = ~fifo_full & slv_gnt_i;
-    assign a_accepted = slv_req_valid_out & sel_gnt;
+    // Only a downstream handshake adds a response owner. While held,
+    // the one reserved FIFO slot cannot be consumed by another request.
+    assign a_accepted = slv_req_o && slv_gnt_i;
 
-    // For fresh offers master i wins iff it is requesting, no higher-index
-    // master is also requesting, and the slave grants.  Each grant bit
-    // depends only on equal-or-higher-index requests, which prevents a
-    // spurious cross-master combinational loop through sel_mst.
+    // Use only equal-or-higher priority requests in each grant cone.
+    // On a stall the upstream grant and the payload capture share an
+    // edge. The master can immediately change request or redirect fetch.
+    // Draining the buffer must not grant that new operation.
     for (genvar i = 0; i < NUM_MASTERS; i++) begin : gen_mst_gnt
         logic no_higher_req;
         always_comb begin
@@ -174,13 +176,7 @@ module obi_mux
                 if (mst_req_i[k]) no_higher_req = 1'b0;
             end
         end
-        // FAST_GNT[i]: bypass slv_gnt_i to break the long combinatorial path
-        // from a competing master's address through the OBI crossbar to this
-        // master's grant.  Safe only when the slave always returns gnt=1 for
-        // master i (e.g., IFU fetching from SRAM).
-        assign mst_gnt_o[i] = (held_q ? (held_mst_q == MST_W'(i)) :
-                               (mst_req_i[i] & no_higher_req)) &
-                               (FAST_GNT[i] ? ~fifo_full : sel_gnt);
+        assign mst_gnt_o[i] = mst_req_i[i] & no_higher_req & ~fifo_full & ~held_q;
 `ifndef SYNTHESIS
         always @(posedge clk) begin
             if (!rst && FAST_GNT[i] && mst_gnt_o[i]) begin

@@ -68,7 +68,9 @@ CPUの再開時に先頭のフェッチを受け取れるようにします。
   同名のモジュールを定義するため、同時に指定しません。
 - [互換リスト](target/tangprimer25k/rtl.f)はScreenVの `probe.tcl` が読む相対パス版です。
   Tang Primer 25Kのボード一式は含みません。
-- Goma LMのCMakeテスト `screenv-obi` はJTAG回路を含む構成でSRAMから起動し、
+- Goma LMのCMakeテスト `screenv-obi` はGowinのUSER2端子を模擬します。
+  命令フェッチとSBA書き込みを保留した状態でJTAGからリセットを要求し、
+  応答がすべて戻ってからリセットされ、SRAMの先頭から再起動することを検証します。
   RTLのアサーションを有効にしてデバッグ無効時の応答とhartinfoも確認します。
   乗算結果をSRAMに書いて読み戻し、`0x10000020` への通知を監視します。
   実機JTAG通信や映像出力は別途ScreenV側で確認します。
