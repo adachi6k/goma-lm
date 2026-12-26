@@ -208,17 +208,17 @@ module LM_obi_wrapper
     // Remember even a short reset request. Stop issuing new transfers,
     // but let presented offers complete and route every response (including
     // SBA) to its owner before clearing the fabric. The DM stays live.
-    logic dm_ndmreset, reset_pending_q, fabric_idle;
-    wire reset_requested = dm_ndmreset || reset_pending_q;
-    wire system_rst = rst || ndmreset_o;
-    wire quiesce = system_rst || reset_requested;
+    logic nn_dm_ndmreset, nn_reset_pending_q, nn_fabric_idle;
+    wire nn_reset_requested = nn_dm_ndmreset || nn_reset_pending_q;
+    wire nn_system_rst = rst || ndmreset_o;
+    wire nn_quiesce = nn_system_rst || nn_reset_requested;
     always_ff @(posedge clk) begin
         if (rst) begin
-            reset_pending_q <= 1'b0;
+            nn_reset_pending_q <= 1'b0;
             ndmreset_o <= 1'b0;
         end else begin
-            reset_pending_q <= reset_requested && !fabric_idle;
-            ndmreset_o <= reset_requested && fabric_idle;
+            nn_reset_pending_q <= nn_reset_requested && !nn_fabric_idle;
+            ndmreset_o <= nn_reset_requested && nn_fabric_idle;
         end
     end
 
@@ -295,7 +295,7 @@ module LM_obi_wrapper
         .debug_halted       (),  // halted state communicated to DM via dm_mem
         .debug_resuming     (),  // not needed by dm_obi_top in this integration
         .clk                (clk),
-        .rst                (system_rst)
+        .rst                (nn_system_rst)
     );
 
     // -------------------------------------------------------------------------
@@ -397,14 +397,14 @@ module LM_obi_wrapper
         assign external_write_pending = nn_write_pending || dm_sba_ext_write_accept;
 `endif
         always_ff @(posedge clk) begin
-            if (system_rst) nn_write_pending <= 1'b0;
+            if (nn_system_rst) nn_write_pending <= 1'b0;
             else if (dm_sba_ext_write_accept) nn_write_pending <= 1'b1;
             else if (xbar_mst_rvalid_out[2]) nn_write_pending <= 1'b0;
         end
 `ifndef SYNTHESIS
         logic nn_owner, nn_owner_write;
         always_ff @(posedge clk) begin
-            if (system_rst) begin
+            if (nn_system_rst) begin
                 nn_owner <= 1'b0;
                 nn_owner_write <= 1'b0;
             end else begin
@@ -415,11 +415,11 @@ module LM_obi_wrapper
                 end
             end
         end
-        sba_one_outstanding: assert property (@(posedge clk) disable iff (system_rst)
+        sba_one_outstanding: assert property (@(posedge clk) disable iff (nn_system_rst)
             dm_mst_req && xbar_mst_gnt_out[2] |-> !nn_owner);
-        sba_response_owned: assert property (@(posedge clk) disable iff (system_rst)
+        sba_response_owned: assert property (@(posedge clk) disable iff (nn_system_rst)
             xbar_mst_rvalid_out[2] |-> nn_owner);
-        pending_matches_sba_owner: assert property (@(posedge clk) disable iff (system_rst)
+        pending_matches_sba_owner: assert property (@(posedge clk) disable iff (nn_system_rst)
             nn_write_pending == (nn_owner && nn_owner_write));
 `endif
     end else begin : gen_no_cache_sba
@@ -456,10 +456,10 @@ module LM_obi_wrapper
     lm_region_pkg::request_attr_t ext_check_region;
     assign ext_check_region = lm_region_pkg::decode(obi_req_o.a.addr, REGIONS);
     always @(posedge clk) begin
-        if (!system_rst && obi_resp_i.rvalid)
+        if (!nn_system_rst && obi_resp_i.rvalid)
             assert (ext_order_count != '0)
                 else $fatal(1, "LM_obi_wrapper: external response without earlier grant");
-        if (!system_rst && obi_req_o.req) begin
+        if (!nn_system_rst && obi_req_o.req) begin
             assert (obi_req_o.a.region == ext_check_region)
                 else $fatal(1, "LM_obi_wrapper: region metadata/address mismatch");
             assert (obi_req_o.a.region.route.sram ==
@@ -491,7 +491,7 @@ module LM_obi_wrapper
     assign xbar_slv_gnt_in[0] = ~ext_pending | obi_resp_i.gnt;
 
     always_ff @(posedge clk) begin
-        if (system_rst) begin
+        if (nn_system_rst) begin
             ext_pending   <= 1'b0;
             ext_pending_a <= '0;
             ext_order_wr_ptr <= '0;
@@ -548,7 +548,7 @@ module LM_obi_wrapper
 
     obi_cut dm_obi_cut (
         .clk      (clk),
-        .rst      (system_rst),
+        .rst      (nn_system_rst),
         .sbr_req  (dm_cut_sbr_req),
         .sbr_resp (dm_cut_sbr_resp),
         .mgr_req  (dm_cut_mgr_req),
@@ -595,10 +595,10 @@ module LM_obi_wrapper
         .lock_mst     (2'd1),
         .lock_slv     (1'd0),
         .lock_gnt     (atomic_lock_gnt),
-        .quiesce_i    (quiesce),
-        .idle_o       (fabric_idle),
+        .quiesce_i    (nn_quiesce),
+        .idle_o       (nn_fabric_idle),
         .clk          (clk),
-        .rst          (system_rst)
+        .rst          (nn_system_rst)
     );
 
     // -------------------------------------------------------------------------
@@ -679,20 +679,20 @@ module LM_obi_wrapper
             logic [31:0] wdata;
             logic [3:0]  be;
         } sba_payload_t;
-        sba_payload_t sba_live, sba_saved_q;
-        logic sba_held_q;
+        sba_payload_t nn_sba_live, nn_sba_saved_q;
+        logic nn_sba_held_q;
 
         always_ff @(posedge clk) begin
             if (rst) begin
-                sba_held_q <= 1'b0;
+                nn_sba_held_q <= 1'b0;
             end else begin
-                sba_held_q <= dm_mst_req && !xbar_mst_gnt_out[2];
-                if (!sba_held_q && dm_mst_req && !xbar_mst_gnt_out[2])
-                    sba_saved_q <= sba_live;
+                nn_sba_held_q <= dm_mst_req && !xbar_mst_gnt_out[2];
+                if (!nn_sba_held_q && dm_mst_req && !xbar_mst_gnt_out[2])
+                    nn_sba_saved_q <= nn_sba_live;
             end
         end
         assign {dm_mst_addr, dm_mst_we, dm_mst_wdata, dm_mst_be} =
-            sba_held_q ? sba_saved_q : sba_live;
+            nn_sba_held_q ? nn_sba_saved_q : nn_sba_live;
 
         dm_obi_top #(
             .NrHarts      (1),
@@ -702,10 +702,10 @@ module LM_obi_wrapper
             .clk_i              (clk),
             .rst_ni             (~rst),        // DM uses active-low reset
             .testmode_i         (1'b0),
-            .ndmreset_o         (dm_ndmreset),
+            .ndmreset_o         (nn_dm_ndmreset),
             .dmactive_o         (),            // not needed externally
             .debug_req_o        (dm_debug_req),
-            .unavailable_i      (quiesce),
+            .unavailable_i      (nn_quiesce),
             .hartinfo_i         (LM_HARTINFO),
 
             // Slave port — DM register / program-buffer access via xbar slave 1
@@ -722,10 +722,10 @@ module LM_obi_wrapper
 
             // Master port — DM system-bus access via xbar master 2
             .master_req_o       (dm_mst_req),
-            .master_addr_o      (sba_live.addr),
-            .master_we_o        (sba_live.we),
-            .master_wdata_o     (sba_live.wdata),
-            .master_be_o        (sba_live.be),
+            .master_addr_o      (nn_sba_live.addr),
+            .master_we_o        (nn_sba_live.we),
+            .master_wdata_o     (nn_sba_live.wdata),
+            .master_be_o        (nn_sba_live.be),
             .master_gnt_i       (xbar_mst_gnt_out[2]),
             .master_rvalid_i    (xbar_mst_rvalid_out[2]),
             .master_err_i       (xbar_mst_err_out[2]),
@@ -742,7 +742,7 @@ module LM_obi_wrapper
             .dmi_resp_o         (dmi_resp)
         );
     end else begin : gen_no_debug
-        assign dm_ndmreset    = 1'b0;
+        assign nn_dm_ndmreset    = 1'b0;
         assign dm_debug_req   = 1'b0;
 
         // JTAG TDO idle when debug is disabled
@@ -758,7 +758,7 @@ module LM_obi_wrapper
         // exactly once per accepted request on the manager side of the cut.
         assign dm_slv_gnt = 1'b1;
         always_ff @(posedge clk) begin
-            if (system_rst) dm_slv_rvalid <= 1'b0;
+            if (nn_system_rst) dm_slv_rvalid <= 1'b0;
             else dm_slv_rvalid <= dm_cut_mgr_req.req;
         end
         assign dm_slv_rdata = '0;

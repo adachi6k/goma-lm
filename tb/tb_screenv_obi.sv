@@ -162,7 +162,7 @@ module tb_screenv_obi;
         dmi_write(7'h10, 3);
         repeat (4) begin
             @(negedge clk);
-            if (!lm.dm_ndmreset || lm.ndmreset_o || !bus.req || bus.a !== offered ||
+            if (!lm.nn_dm_ndmreset || lm.ndmreset_o || !bus.req || bus.a !== offered ||
                 fetches == 0 || fetch_replies != 0 || writes != 1 || write_replies != 0)
                 $fatal(1, "stalled fetch or SBA ownership lost during reset request");
         end
