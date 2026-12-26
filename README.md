@@ -1,5 +1,9 @@
 # Goma LM — 32-bit RISC-V core
 
+<p align="center">
+  <img src="assets/goma-lm.png" alt="Goma LM" width="382">
+</p>
+
 English · [日本語](README.ja.md)
 
 Goma LM is a five-stage, in-order RV32IM core written in

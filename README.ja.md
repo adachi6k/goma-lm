@@ -1,5 +1,9 @@
 # Goma LM — 32ビットRISC-Vコア
 
+<p align="center">
+  <img src="assets/goma-lm.png" alt="Goma LM" width="382">
+</p>
+
 [English](README.md) · 日本語
 
 Goma LMは、SystemVerilogで記述した5段インオーダーのRV32IMコアです。
