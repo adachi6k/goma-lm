@@ -1,8 +1,8 @@
-# LM for ScreenV / ScreenV向けLM
+# Goma LM for ScreenV / ScreenV向けGoma LM
 
 This package is self-contained. It includes OBI, the Gowin JTAG bridge and
 the PULP sources needed by ScreenV. The ScreenV SoC and V9968 are separate.
-No LM submodule initialization is needed inside this package.
+No Goma LM submodule initialization is needed inside this package.
 
 ## ScreenVに組み込む
 
@@ -13,7 +13,7 @@ ScreenVの新しい作業コピーで、V9968をScreenV指定版に初期化し�
 ScreenV側のサブモジュールが開発版を指す間は、差し替え後に
 `make deps` やLMのサブモジュール更新を実行すると参照先が戻り得ます。
 
-ScreenVのルートから以下を実行します。Ubuntu 24.04ではLMの
+ScreenVのルートから以下を実行します。Ubuntu 24.04ではGoma LMの
 [必要ツール](README.ja.md)に加えて `libpng-dev` と `patch` を使用します。
 
 ```sh
@@ -38,7 +38,7 @@ ScreenV `7dcbcd68`、clip、Gowin Education V1.9.11.03で、上記の配置配�
 汎用配線を使う `clk_d` の警告PR1014が残ります。実機での映像とJTAG通信は未確認です。
 
 JTAG接続時はScreenV側の `fpga/console138k/openocd.cfg` を使います。
-この設定がLM側の共通設定を読み込み、138K用のIDCODEを指定します。
+この設定がGoma LM側の共通設定を読み込み、138K用のIDCODEを指定します。
 
 ## OBI integration / 接続仕様
 
@@ -54,13 +54,13 @@ JTAG接続時はScreenV側の `fpga/console138k/openocd.cfg` を使います。
   同名のモジュールを定義するため、同時に指定しません。
 - [互換リスト](target/tangprimer25k/rtl.f)はScreenVの `probe.tcl` が読む相対パス版です。
   Tang Primer 25Kのボード一式は含みません。
-- LMのCMakeテスト `screenv-obi` はJTAG回路を含む構成でSRAMから起動し、
+- Goma LMのCMakeテスト `screenv-obi` はJTAG回路を含む構成でSRAMから起動し、
   乗算結果をSRAMに書いて読み戻し、`0x10000020` への通知を監視します。
   実機JTAG通信や映像出力は別途ScreenV側で確認します。
 
 ## Third-party notices / 個別ライセンス
 
-[LM](LICENSE) uses Apache-2.0 for its original sources unless noted otherwise.
+[Goma LM](LICENSE) uses Apache-2.0 for its original sources unless noted otherwise.
 Third-party code retains its own headers and terms. The included PULP files
 are unmodified excerpts from the revisions recorded in [PULP_REVISIONS](PULP_REVISIONS).
 
