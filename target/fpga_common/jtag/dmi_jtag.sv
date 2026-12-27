@@ -106,18 +106,15 @@ module dmi_jtag #(
     );
 
     logic dtmcs_selected;
-    logic dmi_selected;
     logic er1_active;
     logic er2_active;
     logic dtmcs_select;
-    logic dmi_select;
 
     assign jshift_done = ~jshift_capture & jshift_capture_q;
     assign jtag_update = jupdate | jshift_done;
     assign er1_active = jen_er1 | jidle_er1;
     assign er2_active = jen_er2 | jidle_er2;
     assign dtmcs_select = er1_active | (dtmcs_selected & ~er2_active);
-    assign dmi_select = er2_active | (dmi_selected & ~er1_active);
 
     logic [31:0] dtmcs_dr_q;
     dmi_error_e error_q;
@@ -166,15 +163,12 @@ module dmi_jtag #(
         if (!trst_ni) begin
             jshift_capture_q <= 1'b0;
             dtmcs_selected <= 1'b0;
-            dmi_selected <= 1'b0;
         end else begin
             jshift_capture_q <= jshift_capture;
             if (er1_active) begin
                 dtmcs_selected <= 1'b1;
-                dmi_selected <= 1'b0;
             end else if (er2_active) begin
                 dtmcs_selected <= 1'b0;
-                dmi_selected <= 1'b1;
             end
         end
     end
@@ -224,10 +218,20 @@ module dmi_jtag #(
         GowinUser2NegedgeTdi ? {jtdi_negedge_q, dmi_dr_q[DmiWidth-1:1]} : dmi_dr_q;
     logic dmi_shift_full_q;
     assign dmi_update = jtag_update & dmi_shift_full_q;
-    // Idle cycles preload DR. Latch the status actually presented on the
-    // first shift, even if a response arrives before Update-DR.
-    wire dmi_busy_capture = dmi_select && jshift_capture && !jshift_capture_q &&
-        (dmi_dr_q[DmiOpStatusMsb:DmiOpStatusLsb] == DMIBusy);
+    // ER2 enable can arrive after the first TCK. Save the status shifted
+    // out, then qualify it by the same full scan that permits a DMI update.
+    // A 32-bit DTMCS scan must not make an outstanding request sticky.
+    logic dmi_scan_busy_q;
+    wire dmi_last_shift = jshift_capture && dmi_shift_count_q == 6'(DmiWidth-1);
+    wire dmi_busy_capture = dmi_last_shift && !dmi_scan_clear && dmi_scan_busy_q;
+
+    always_ff @(posedge jtck or negedge trst_ni) begin
+        if (!trst_ni) dmi_scan_busy_q <= 1'b0;
+        else if (dmi_scan_clear) dmi_scan_busy_q <= 1'b0;
+        else if (jshift_capture && !jshift_capture_q)
+            dmi_scan_busy_q <= dmi_dr_q[DmiOpStatusMsb:DmiOpStatusLsb] == DMIBusy;
+    end
+
     assign dmi_update_op =
         dm::dtm_op_e'(dmi_update_dr[DmiOpStatusMsb:DmiOpStatusLsb]);
 
@@ -280,8 +284,7 @@ module dmi_jtag #(
     always_ff @(posedge jtck or negedge trst_ni) begin
         if (!trst_ni) dmi_shift_full_q <= 1'b0;
         else if (dmi_scan_clear) dmi_shift_full_q <= 1'b0;
-        else if (jshift_capture && dmi_shift_count_q == 6'(DmiWidth-1))
-            dmi_shift_full_q <= 1'b1;
+        else if (dmi_last_shift) dmi_shift_full_q <= 1'b1;
     end
 
 `ifdef FPGA_DMI_PARALLEL_CAPTURE
@@ -515,8 +518,8 @@ module dmi_jtag #(
                 end
             endcase
 
-            if ((dmi_busy_capture || (dmi_update && state_q != Idle)) &&
-                (error_q == DMINoError)) begin
+            // Busy was already shifted out before any mid-scan response error.
+            if (dmi_busy_capture || (dmi_update && state_q != Idle && error_q == DMINoError)) begin
                 next_error = DMIBusy;
             end
 
@@ -540,7 +543,7 @@ module dmi_jtag #(
                 default: begin end
             endcase
         end
-        if ((dmi_busy_capture || (dmi_update && state_q != Idle)) && error_q == DMINoError)
+        if (dmi_busy_capture || (dmi_update && state_q != Idle && error_q == DMINoError))
             error_uncleared = DMIBusy;
     end
     // Both DTMCS reset bits clear this status; neither changes that edge.
