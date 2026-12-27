@@ -176,6 +176,13 @@ module tb_screenv_obi;
         // Unsupported post-increment must fail before attempting a transfer.
         dmi_write(7'h17, 32'h002a_1005);
         check_dmi(7'h16, 32'h1700, 32'h200);
+        // A supported read on this running hart would set Halt/Resume (4).
+        // It must be ignored until the debugger clears Not Supported (2).
+        dmi_write(7'h17, 32'h0022_1005);
+        check_dmi(7'h16, 32'h1700, 32'h200);
+        dmi_write(7'h16, 32'h700);
+        dmi_write(7'h17, 32'h0022_1005);
+        check_dmi(7'h16, 32'h1700, 32'h400);
         dmi_write(7'h16, 32'h700);
         check_dmi(7'h16, 32'h1700, 0);
         dmi_write(7'h38, 32'h0004_0000);

@@ -47,7 +47,10 @@ Gowin版は `GW_JTAG` のUSERチェーンを使います。`jtag_trst_n` はHigh
 
 レジスタ番号の自動増分（`aarpostincrement`）には対応していません。
 指定した場合は読み書きも `postexec` も実行せず、`abstractcs.cmderr` に 2 を返します。
-エラーをクリアし、レジスタ番号を明示してアクセスしてください。
+`cmderr` が 0 以外の間、`command` への書き込みは無視されます。
+`data` と `progbuf` は引き続き読み書きできますが、コマンドは自動実行されません。
+`abstractcs.busy=0` を確認して `abstractcs` に `0x700` を書き、エラーをクリアしてから
+レジスタ番号を明示してアクセスしてください。
 
 ### デバッガからのリセット
 
