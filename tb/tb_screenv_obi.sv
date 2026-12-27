@@ -80,6 +80,12 @@ module tb_screenv_obi;
     obi_cut cut (.clk, .rst(peripheral_rst), .sbr_req(cpu), .sbr_resp(resp),
                  .mgr_req(bus), .mgr_resp(result));
 
+    // DMI polling cannot distinguish adjacent clocks. Check the pins sampled
+    // by the hart and DM, including short requests and held resets.
+    reset_ack_on_hart_reset: assert property (@(posedge clk) disable iff (rst)
+        lm.gen_debug.u_dm_top.ndmreset_ack_i == $rose(lm.lm_core.rst))
+        else $fatal(1, "DM must acknowledge exactly the first hart reset cycle");
+
     // Fetch from the disabled DM window through the real OBI cut.
     // The stub must respond on the cycle after each manager-side request.
     LM_obi_wrapper #(
