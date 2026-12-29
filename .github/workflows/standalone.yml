@@ -49,14 +49,23 @@ jobs:
       - name: Run standalone tests
         run: ctest --test-dir build --no-tests=error --output-on-failure -j 4 --output-junit results.xml
 
-      - name: Check that all models ran
+      - name: Check that all 20 baseline tests ran
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 
           tests = {t.attrib["name"] for t in ET.parse("build/results.xml").iter("testcase")
                    if t.get("status") == "run"}
-          required = {"direct-lm-add-smoke", "axi-lm-add-smoke", "axi-rv32i-zmmul", "lm-small", "obi-smoke"}
-          if len(tests) < 19 or required - tests:
+          # Pin the published baseline so an unrelated new test cannot mask a loss.
+          paired = (
+              "lm-add-smoke", "rv32ui-p-btype_imm", "rv32ui-p-st_ld_nonoverlap_correctness",
+              "rv32mi-p-mconfigptr", "rv32ua-p-lrsc", "rv32ua-p-amo", "rv32m",
+          )
+          required = {f"{bus}-{name}" for bus in ("direct", "axi") for name in paired}
+          required.update({
+              "direct-rv32ui-p-mul_bypass_lat", "axi-rv32i-zmmul", "axi-split-rv32ua-p-amo",
+              "relocated-smoke", "lm-small", "obi-smoke",
+          })
+          if required - tests:
               raise SystemExit(f"Ran {len(tests)} tests. Missing required tests: {sorted(required - tests)}")
           PY
