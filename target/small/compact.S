@@ -1,6 +1,15 @@
 # Local SRAM only. Exercise consecutive producers, redirects, and trap return.
 .section .init,"ax"
 .global _start
+# Check the entire word after each store, including the untouched lanes.
+.macro check_store op, offset, expected
+    sw a0, 12(s3)
+    \op t2, 12+\offset(s3)
+    lw t0, 12(s3)
+    li t1, \expected
+    bne t0, t1, fail
+.endm
+
 .macro expect_fault cause, insn:vararg
     li s0, 0
     li s1, \cause
@@ -17,6 +26,13 @@ _start:
     sw a0, 0(s3)
     li a1, 7
     sw a1, 4(s3)
+    li t2, 0x12345678
+    check_store sb, 0, 0xfedc8078
+    check_store sb, 1, 0xfedc7801
+    check_store sb, 2, 0xfe788001
+    check_store sb, 3, 0x78dc8001
+    check_store sh, 0, 0xfedc5678
+    check_store sh, 2, 0x56788001
     li s4, 32
 loop:
     lw a2, 0(s3)
