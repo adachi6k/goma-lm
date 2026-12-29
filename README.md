@@ -73,6 +73,12 @@ program, pass a little-endian word hex image starting at `0x80000000` to
 `simx_direct -q` or `simx -q`. See [the converter](scripts/elf2hex.py)
 and [linker script](tests/custom/link.ld).
 
+## Releases
+
+Use a [version tag](https://github.com/adachi6k/goma-lm/tags) for reproducible builds.
+The [changelog](https://github.com/adachi6k/goma-lm/blob/main/CHANGELOG.md)
+lists released versions and pending changes on `main`.
+
 ## License
 
 Goma LM's original sources and documentation use [Apache-2.0](LICENSE).

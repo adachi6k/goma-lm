@@ -70,6 +70,11 @@ ctest --test-dir build -V -R '^direct-lm-add-smoke$'
 [変換スクリプト](scripts/elf2hex.py)でhex形式にして `simx_direct -q` または `simx -q` に渡します。
 [リンカスクリプト](tests/custom/link.ld)も参照してください。
 
+## リリース
+
+同じ版を再現するときは[バージョンタグ](https://github.com/adachi6k/goma-lm/tags)を指定してください。
+公開済みの版と `main` の未リリース分は[変更履歴](https://github.com/adachi6k/goma-lm/blob/main/CHANGELOG.md)で確認できます。
+
 ## ライセンス
 
 Goma LM独自のソースと文書には[Apache-2.0](LICENSE)を適用します。
