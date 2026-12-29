@@ -6,8 +6,10 @@
 `include "LMtop_pkg.sv"
 
 module rvdasm #(
-    parameter ENABLE_SMODE = 0,
-    parameter ENABLE_ZICBOM = 0
+    parameter bit ENABLE_SMODE  = 0,
+    parameter bit ENABLE_ZICBOM = 0,
+    parameter bit HAS_MUL       = 1,
+    parameter bit HAS_DIV       = 1
     )
     (
      output logic [$bits(LMtop_pkg::rvdec_t)-1:0] rvdec,
@@ -509,21 +511,25 @@ module rvdasm #(
     // Multiply: rd, rs1, rs2
     task automatic t_mul_inst;
         input string n;
-        d.ifmt = LMtop_pkg::I_type; d.dstv = 1'b1; d.mlinst = 1'b1;
+        if (HAS_MUL) begin
+            d.ifmt = LMtop_pkg::I_type; d.dstv = 1'b1; d.mlinst = 1'b1;
 `ifndef SYNTHESIS
-        $sformat(dasm, "%s %s, %s, %s", n,
-                 xreg_name(d.rd), xreg_name(d.rs1), xreg_name(d.rs2));
+            $sformat(dasm, "%s %s, %s, %s", n,
+                     xreg_name(d.rd), xreg_name(d.rs1), xreg_name(d.rs2));
 `endif
+        end else t_udef;
     endtask // t_mul_inst
 
     // Divide/remainder: rd, rs1, rs2
     task automatic t_div_inst;
         input string n;
-        d.ifmt = LMtop_pkg::I_type; d.dstv = 1'b1; d.dvinst = 1'b1;
+        if (HAS_DIV) begin
+            d.ifmt = LMtop_pkg::I_type; d.dstv = 1'b1; d.dvinst = 1'b1;
 `ifndef SYNTHESIS
-        $sformat(dasm, "%s %s, %s, %s", n,
-                 xreg_name(d.rd), xreg_name(d.rs1), xreg_name(d.rs2));
+            $sformat(dasm, "%s %s, %s, %s", n,
+                     xreg_name(d.rd), xreg_name(d.rs1), xreg_name(d.rs2));
 `endif
+        end else t_udef;
     endtask // t_div_inst
 
     // CSR read/write: rd, rs1, csr

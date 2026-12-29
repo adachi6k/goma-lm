@@ -1,0 +1,7 @@
+`verilator_config
+// Known width diagnostics in the pinned PULP modules only.
+lint_off -rule WIDTHTRUNC  -file "*common_cells/src/cdc_2phase_clearable.sv"
+lint_off -rule WIDTHEXPAND -file "*riscv-dbg/src/dm_mem.sv"
+// Match the development build's CDC and debug combinational-path waivers.
+lint_off -rule UNOPTFLAT -file "*common_cells/src/cdc_reset_ctrlr.sv"
+lint_off -rule UNOPTFLAT -file "*riscv-dbg/src/dm_top.sv"

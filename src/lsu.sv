@@ -30,6 +30,7 @@ module lsu
           FORWARD_BASE, FORWARD_MASK),
       parameter bit REGISTERED_STORE_READY = 0,
       parameter bit PREDECODE_WB_QUERY = 0,
+      parameter bit LOCAL_RAM_1CYCLE = 0,
       localparam int unsigned STOREBUF_PTR_W = $clog2((STOREBUF_DEPTH < 2) ? 2 :
                                                       STOREBUF_DEPTH))
     (
@@ -83,6 +84,14 @@ module lsu
      input logic         clk,
      input logic         rst
      );
+
+    // Direct issue, queuing and forwarding can all change the load's
+    // completion slot, even if the external RAM always replies in one cycle.
+    if (LOCAL_RAM_1CYCLE) begin : gen_invalid_local_ram
+        $fatal(1, "LOCAL_RAM_1CYCLE requires lsu_area.sv");
+        // Some simulators downgrade elaboration diagnostics under -Wno-fatal.
+        initial $fatal(1, "LOCAL_RAM_1CYCLE requires lsu_area.sv");
+    end
 
     localparam int unsigned ISSUE_DEPTH = 4;
     localparam int unsigned RESP_DEPTH = 4;

@@ -17,6 +17,7 @@
 `include "lm_dcache.sv"
 `include "lm_cbo.sv"
 `include "lm_branch_target.sv"
+`include "rf_2r1w.sv"
 module LM
     #(parameter logic [31:0] RESET_VECTOR = 32'h80000000,
       parameter bit          ENABLE_BEXT = 1,
@@ -64,7 +65,12 @@ module LM
       parameter bit          EX_LDST_ADDRESS = 1,
       parameter bit          EX_JALR_TARGET = 1,
       // Set to zero when instruction responses always follow acceptance.
-      parameter bit          ALLOW_ZERO_LATENCY_IF_RESPONSE = 1)
+      parameter bit          ALLOW_ZERO_LATENCY_IF_RESPONSE = 1,
+      parameter bit          ENABLE_MEXT = 1,
+      parameter bit          ENABLE_ZMMUL = 0,
+      parameter bit          ENABLE_RAS = 1,
+      parameter bit          MINIMAL_CSR = 0,
+      parameter bit          LOCAL_RAM_1CYCLE = 0)
     (
      // Instruction request channel
      output logic [31:0] iaddr,    // instruction fetch byte address
@@ -124,6 +130,10 @@ module LM
      );
 
     initial begin
+        if (LOCAL_RAM_1CYCLE && (ENABLE_PRECISE_MEMORY || ENABLE_AEXT))
+            $fatal(1, "LM: local RAM requires non-precise memory without AMOs");
+        if (MINIMAL_CSR && (ENABLE_UMODE || ENABLE_PMP))
+            $fatal(1, "LM: minimal CSRs require machine-only execution without PMP");
         if (ENABLE_SMODE && (!ENABLE_UMODE || !ENABLE_PRECISE_MEMORY))
             $fatal(1, "LM: S-mode requires U-mode and precise memory completion");
         if (ENABLE_SV32 && (!ENABLE_SMODE || !ENABLE_PMP || !ENABLE_PMA))
@@ -987,7 +997,13 @@ module LM
     end
     logic   ex_control_load;
 
+    // M includes the multiply subset. Neither extension requires local RAM.
+    localparam bit HAS_MUL = ENABLE_MEXT || ENABLE_ZMMUL;
+    localparam bit HAS_DIV = ENABLE_MEXT;
+
     ifu #(
+        .ENABLE_RAS(ENABLE_RAS),
+        .LOCAL_RAM_1CYCLE(LOCAL_RAM_1CYCLE),
         .RESET_VECTOR (RESET_VECTOR),
         .ENABLE_PRECISE_MEMORY(ENABLE_PRECISE_MEMORY),
         .ENABLE_SV32(ENABLE_SV32),
@@ -1045,7 +1061,8 @@ module LM
     // ID issue no longer feeds the full legality decode back into its
     // own instruction-register enable.
     LMtop_pkg::rvdec_t decoded;
-    rvdasm #(.ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) decode (
+    rvdasm #(.HAS_MUL(HAS_MUL), .HAS_DIV(HAS_DIV),
+             .ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) decode (
         .rvdec(decoded),
 `ifndef SYNTHESIS
         .dasm(),
@@ -1278,7 +1295,8 @@ module LM
                           ~mm_flushpending));
     logic [32*8-1:0] dasm;
 `endif
-    rvdasm #(.ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) rvdasm(.rvdec(id_rvdec),
+    rvdasm #(.HAS_MUL(HAS_MUL), .HAS_DIV(HAS_DIV),
+             .ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) rvdasm(.rvdec(id_rvdec),
 `ifndef SYNTHESIS
                   .dasm(dasm),
 `endif
@@ -1674,64 +1692,76 @@ module LM
     // S profiles reject absent triggers so firmware probing cannot invent
     // Sdtrig/DBTR support from a readable tselect/tinfo register.
     logic ex_csr_unknown;
-    assign ex_csr_unknown = ex_csinst & ~(
-        (ENABLE_PMP && ((ex_bop[11:2] == 10'h0e8) || (ex_bop[11:4] == 8'h3b))) |
-        (ENABLE_SMODE & ((ex_bop[11:0] == 12'h100) | // sstatus
-                         (ex_bop[11:0] == 12'h104) | // sie
-                         (ex_bop[11:0] == 12'h105) | // stvec
-                         (ex_bop[11:0] == 12'h106) | // scounteren
-                         (ex_bop[11:0] == 12'h10a) | // senvcfg
-                         (ex_bop[11:0] == 12'h140) | // sscratch
-                         (ex_bop[11:0] == 12'h141) | // sepc
-                         (ex_bop[11:0] == 12'h142) | // scause
-                         (ex_bop[11:0] == 12'h143) | // stval
-                         (ex_bop[11:0] == 12'h144) | // sip
-                         (ex_bop[11:0] == 12'h180))) | // satp
-        (ex_bop[11:0] == 12'h300) |   // mstatus
-        (ex_bop[11:0] == 12'h301) |   // misa
-        (ENABLE_SMODE && ((ex_bop[11:0] == 12'h302) |   // medeleg
-                          (ex_bop[11:0] == 12'h303))) | // mideleg
-        (ex_bop[11:0] == 12'h304) |   // mie
-        (ex_bop[11:0] == 12'h305) |   // mtvec
-        (ENABLE_UMODE & ((ex_bop[11:0] == 12'h306) |  // mcounteren
-                         (ex_bop[11:0] == 12'h310) |  // mstatush
-                         (ex_bop[11:0] == 12'h30A) |  // menvcfg
-                         (ex_bop[11:0] == 12'h31A))) | // menvcfgh
-        (ex_bop[11:0] == 12'h320) |   // mcountinhibit
-        // Machine HPM CSRs use the CSR read mux's zero default and have no write state.
-        ((ex_bop[4:0] >= 5'd3) &&
-         ((ex_bop[11:5] == 7'h19) ||  // mhpmevent3–31
-          (ex_bop[11:5] == 7'h58) ||  // mhpmcounter3–31
-          (ex_bop[11:5] == 7'h5C))) | // mhpmcounter3h–31h
-        (ex_bop[11:0] == 12'h340) |   // mscratch
-        (ex_bop[11:0] == 12'h341) |   // mepc
-        (ex_bop[11:0] == 12'h342) |   // mcause
-        (ex_bop[11:0] == 12'h343) |   // mtval
-        (ex_bop[11:0] == 12'h344) |   // mip
-        (!ENABLE_SMODE && ((ex_bop[11:0] == 12'h7A0) | // tselect
-                           (ex_bop[11:0] == 12'h7A1) | // tdata1
-                           (ex_bop[11:0] == 12'h7A2) | // tdata2
-                           (ex_bop[11:0] == 12'h7A3) | // tdata3
-                           (ex_bop[11:0] == 12'h7A4) | // tinfo
-                           (ex_bop[11:0] == 12'h7A5) | // tcontrol
-                           (ex_bop[11:0] == 12'h7A8))) | // mcontext
-        (ex_bop[11:4] == 8'h7B)   |   // debug CSRs 0x7B0-0x7BF (handled by ex_debug_csr_illegal)
-        (ex_bop[11:0] == 12'hB00) |   // mcycle
-        (ex_bop[11:0] == 12'hB02) |   // minstret
-        (ex_bop[11:0] == 12'hB80) |   // mcycleh
-        (ex_bop[11:0] == 12'hB82) |   // minstreth
-        (ex_bop[11:0] == 12'hC00) |   // cycle
-        (ex_bop[11:0] == 12'hC01) |   // time
-        (ex_bop[11:0] == 12'hC02) |   // instret
-        (ex_bop[11:0] == 12'hC80) |   // cycleh
-        (ex_bop[11:0] == 12'hC81) |   // timeh
-        (ex_bop[11:0] == 12'hC82) |   // instreth
-        (ex_bop[11:0] == 12'hF11) |   // mvendorid
-        (ex_bop[11:0] == 12'hF12) |   // marchid
-        (ex_bop[11:0] == 12'hF13) |   // mimpid
-        (ex_bop[11:0] == 12'hF14) |   // mhartid
-        (ex_bop[11:0] == 12'hF15)     // mconfigptr (read-only zero)
-    );
+    if (MINIMAL_CSR) begin : gen_minimal_csr_decode
+        always_comb begin
+            case (ex_bop[11:0])
+                12'h300, 12'h301, 12'h304, 12'h305,
+                12'h340, 12'h341, 12'h342, 12'h343, 12'h344,
+                12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15:
+                    ex_csr_unknown = 1'b0;
+                default: ex_csr_unknown = ex_csinst;
+            endcase
+        end
+    end else begin : gen_full_csr_decode
+        assign ex_csr_unknown = ex_csinst & ~(
+            (ENABLE_PMP && ((ex_bop[11:2] == 10'h0e8) || (ex_bop[11:4] == 8'h3b))) |
+            (ENABLE_SMODE & ((ex_bop[11:0] == 12'h100) | // sstatus
+                             (ex_bop[11:0] == 12'h104) | // sie
+                             (ex_bop[11:0] == 12'h105) | // stvec
+                             (ex_bop[11:0] == 12'h106) | // scounteren
+                             (ex_bop[11:0] == 12'h10a) | // senvcfg
+                             (ex_bop[11:0] == 12'h140) | // sscratch
+                             (ex_bop[11:0] == 12'h141) | // sepc
+                             (ex_bop[11:0] == 12'h142) | // scause
+                             (ex_bop[11:0] == 12'h143) | // stval
+                             (ex_bop[11:0] == 12'h144) | // sip
+                             (ex_bop[11:0] == 12'h180))) | // satp
+            (ex_bop[11:0] == 12'h300) |   // mstatus
+            (ex_bop[11:0] == 12'h301) |   // misa
+            (ENABLE_SMODE && ((ex_bop[11:0] == 12'h302) |   // medeleg
+                              (ex_bop[11:0] == 12'h303))) | // mideleg
+            (ex_bop[11:0] == 12'h304) |   // mie
+            (ex_bop[11:0] == 12'h305) |   // mtvec
+            (ENABLE_UMODE & ((ex_bop[11:0] == 12'h306) |  // mcounteren
+                             (ex_bop[11:0] == 12'h310) |  // mstatush
+                             (ex_bop[11:0] == 12'h30A) |  // menvcfg
+                             (ex_bop[11:0] == 12'h31A))) | // menvcfgh
+            (ex_bop[11:0] == 12'h320) |   // mcountinhibit
+            // Machine HPM CSRs use the CSR read mux's zero default and have no write state.
+            ((ex_bop[4:0] >= 5'd3) &&
+             ((ex_bop[11:5] == 7'h19) ||  // mhpmevent3–31
+              (ex_bop[11:5] == 7'h58) ||  // mhpmcounter3–31
+              (ex_bop[11:5] == 7'h5C))) | // mhpmcounter3h–31h
+            (ex_bop[11:0] == 12'h340) |   // mscratch
+            (ex_bop[11:0] == 12'h341) |   // mepc
+            (ex_bop[11:0] == 12'h342) |   // mcause
+            (ex_bop[11:0] == 12'h343) |   // mtval
+            (ex_bop[11:0] == 12'h344) |   // mip
+            (!ENABLE_SMODE && ((ex_bop[11:0] == 12'h7A0) | // tselect
+                               (ex_bop[11:0] == 12'h7A1) | // tdata1
+                               (ex_bop[11:0] == 12'h7A2) | // tdata2
+                               (ex_bop[11:0] == 12'h7A3) | // tdata3
+                               (ex_bop[11:0] == 12'h7A4) | // tinfo
+                               (ex_bop[11:0] == 12'h7A5) | // tcontrol
+                               (ex_bop[11:0] == 12'h7A8))) | // mcontext
+            (ex_bop[11:4] == 8'h7B)   |   // debug CSRs 0x7B0-0x7BF (handled by ex_debug_csr_illegal)
+            (ex_bop[11:0] == 12'hB00) |   // mcycle
+            (ex_bop[11:0] == 12'hB02) |   // minstret
+            (ex_bop[11:0] == 12'hB80) |   // mcycleh
+            (ex_bop[11:0] == 12'hB82) |   // minstreth
+            (ex_bop[11:0] == 12'hC00) |   // cycle
+            (ex_bop[11:0] == 12'hC01) |   // time
+            (ex_bop[11:0] == 12'hC02) |   // instret
+            (ex_bop[11:0] == 12'hC80) |   // cycleh
+            (ex_bop[11:0] == 12'hC81) |   // timeh
+            (ex_bop[11:0] == 12'hC82) |   // instreth
+            (ex_bop[11:0] == 12'hF11) |   // mvendorid
+            (ex_bop[11:0] == 12'hF12) |   // marchid
+            (ex_bop[11:0] == 12'hF13) |   // mimpid
+            (ex_bop[11:0] == 12'hF14) |   // mhartid
+            (ex_bop[11:0] == 12'hF15)     // mconfigptr (read-only zero)
+        );
+    end
     lmdffe #(.WIDTH(1))  reg_mm_ilinst  (
         .dout(mm_ilinst),
         .din(ex_ilinst | ex_amo_illegal | ex_cbo_illegal | ex_csr_ro_wr |
@@ -1858,28 +1888,54 @@ module LM
 
     logic id_rs1_wb_load_match, id_rs2_wb_load_match, id_rd_wb_load_match;
 
-    rf_2r2w
-        #()
-    gpr(
-        // Outputs
-        .rdata0 (id_gpr0),
-        .rdata1 (id_gpr1),
-        // Inputs
-        .ridx0  (id_rvdec.rs1),
-        .ridx1  (id_rvdec.rs2),
+    // A divider can complete independently of a local load at commit.
+    if (LOCAL_RAM_1CYCLE && !HAS_DIV) begin : gen_rf_2r1w
+        logic [31:0] raw0, raw1;
+        rf_2r1w gpr (
+            .rdata0(raw0), .rdata1(raw1),
+            .ridx0(id_rvdec.rs1), .ridx1(id_rvdec.rs2),
+            .wen(wb_wbwren || wb_ldwren),
+            .widx(wb_ldwren ? wb_lddst : wb_wbdst),
+            .wdata(wb_ldwren ? wb_lddata : wb_wbdata),
+            .clk(clk)
+        );
 
-        .wen0   (wb_wbwren),
-        .bypass0_en(wb_id_bypass_en),
-        .widx0  (wb_wbdst[4:0]),
-        .wdata0 (wb_wbdata[31:0]),
+        // Bypass eligibility can differ from the write enable during a flush.
+        function automatic logic [31:0] read_gpr(
+            input logic [4:0] idx, input logic load_match, input logic [31:0] raw
+        );
+            if (idx == 0) return 32'b0;
+            if (wb_id_bypass_en && wb_wbdst == idx) return wb_wbdata;
+            return load_match ? wb_lddata : raw;
+        endfunction
+        assign id_gpr0 = read_gpr(id_rvdec.rs1, id_rs1_wb_load_match, raw0);
+        assign id_gpr1 = read_gpr(id_rvdec.rs2, id_rs2_wb_load_match, raw1);
 
-        .wen1   (wb_ldwren),
-        .widx1  (wb_lddst[4:0]),
-        .wdata1 (wb_lddata[31:0]),
-        .rd0_wb1_match(id_rs1_wb_load_match),
-        .rd1_wb1_match(id_rs2_wb_load_match),
-        .clk    (clk));
+`ifndef SYNTHESIS
+        single_gpr_write: assert property (@(posedge clk) disable iff (rst)
+            !(wb_wbwren && wb_ldwren));
+`endif
+    end else begin : gen_rf_2r2w
+        rf_2r2w gpr (
+            // Outputs
+            .rdata0 (id_gpr0),
+            .rdata1 (id_gpr1),
+            // Inputs
+            .ridx0  (id_rvdec.rs1),
+            .ridx1  (id_rvdec.rs2),
 
+            .wen0   (wb_wbwren),
+            .bypass0_en(wb_id_bypass_en),
+            .widx0  (wb_wbdst[4:0]),
+            .wdata0 (wb_wbdata[31:0]),
+
+            .wen1   (wb_ldwren),
+            .widx1  (wb_lddst[4:0]),
+            .wdata1 (wb_lddata[31:0]),
+            .rd0_wb1_match(id_rs1_wb_load_match),
+            .rd1_wb1_match(id_rs2_wb_load_match),
+            .clk    (clk));
+    end
 
     logic        id_rdbusy;
 
@@ -1989,20 +2045,26 @@ module LM
     // Fast-load path: nn_ld_commit_for_buf fires directly at commit.
     // Immediate/slow path: data is first staged through wb_ld_stage_* FFs;
     // wb_ld_stage_wren (1-cycle delayed) fires when the staged data is ready.
-    assign wb_ldwren  = ENABLE_PRECISE_MEMORY ? cm_precise_writeback :
+    // Local RAM returns each load in its commit slot.
+    assign wb_ldwren = LOCAL_RAM_1CYCLE ? (cm_ld_commit && mm_lddone) :
+                        ENABLE_PRECISE_MEMORY ? cm_precise_writeback :
                         ((ex_amo_done & ~ex_amo_fault) |
                          nn_ld_commit_for_buf | wb_ld_stage_wren);
-    // Mux: always source from FFs, never directly from MM-stage mm_ld*.
+    // Queued path: always source from FFs, never directly from MM-stage mm_ld*.
     // nn_ld_commit_for_buf selects the fast-load buffer (nn_ld_buf_*).
     // Otherwise use the staging FFs (wb_ld_stage_*), valid when wb_ld_stage_wren=1.
-    assign wb_lddst  = ENABLE_PRECISE_MEMORY ? cm_icode[11:7] : ex_amo_done ? ex_aldst :
+    assign wb_lddst  = LOCAL_RAM_1CYCLE ? mm_lddst :
+                       ENABLE_PRECISE_MEMORY ? cm_icode[11:7] : ex_amo_done ? ex_aldst :
                        nn_ld_commit_for_buf ? nn_ld_buf_dst  : wb_ld_stage_dst;
-    assign wb_lddata = ENABLE_PRECISE_MEMORY ? cm_precise_result : ex_amo_done ? ex_amo_result :
+    assign wb_lddata = LOCAL_RAM_1CYCLE ? mm_lddata :
+                       ENABLE_PRECISE_MEMORY ? cm_precise_result : ex_amo_done ? ex_amo_result :
                        nn_ld_commit_for_buf ? nn_ld_buf_data : wb_ld_stage_data;
 
     // Compare each producer's registered destination before selecting the
     // WB data source. Keep the actual GPR write index and priority separate.
     function automatic logic wb_load_matches(input logic [4:0] reg_idx);
+        if (LOCAL_RAM_1CYCLE)
+            return wb_ldwren && reg_idx == wb_lddst;
         if (ENABLE_PRECISE_MEMORY)
             return cm_precise_writeback && reg_idx == cm_icode[11:7];
         return wb_ldwren &&
@@ -2783,6 +2845,8 @@ module LM
     logic        cm_take_irq;
 
     csr #(
+        .ENABLE_MEXT(ENABLE_MEXT),
+        .MINIMAL_CSR(MINIMAL_CSR),
         .INTERNAL_IRQ_CAUSE(ENABLE_SMODE),
         .ENABLE_AEXT(ENABLE_AEXT),
         .ENABLE_BEXT(ENABLE_BEXT),
@@ -2934,26 +2998,31 @@ module LM
     logic [31:0] ec_mldata;
     assign ex_mlinstvld = ex_exvld & ex_mlinst & ~cm_flushpipe & ~mm_flushpending;
 
-    mlu mlu
-        (
-         // Outputs
-         .eb_mldone    (eb_mldone),
-         .eb_mlvld     (eb_mlvld),
-         .eb_mldst     (eb_mldst[4:0]),
-         .eb_mldata    (eb_mldata[31:0]),
-         .eb_hisel     (eb_hisel),
-         .ec_mldone    (ec_mldone),
-         .ec_mldst     (ec_mldst[4:0]),
-         .ec_mldata    (ec_mldata[31:0]),
-         // Inputs
-         .ea_mlinstvld (ex_mlinstvld),
-         .ea_mldst     (ex_aldst[4:0]),
-         .ea_aop       (ex_aop[31:0]),
-         .ea_bop       (ex_bop[31:0]),
-         .ea_funct3    (ex_funct3[2:0]),
-         .cm_flushpipe (cm_flushpipe),
-         .clk          (clk),
-         .rst          (rst));
+    if (HAS_MUL) begin : gen_mul
+        mlu mlu
+            (
+             // Outputs
+             .eb_mldone    (eb_mldone),
+             .eb_mlvld     (eb_mlvld),
+             .eb_mldst     (eb_mldst[4:0]),
+             .eb_mldata    (eb_mldata[31:0]),
+             .eb_hisel     (eb_hisel),
+             .ec_mldone    (ec_mldone),
+             .ec_mldst     (ec_mldst[4:0]),
+             .ec_mldata    (ec_mldata[31:0]),
+             // Inputs
+             .ea_mlinstvld (ex_mlinstvld),
+             .ea_mldst     (ex_aldst[4:0]),
+             .ea_aop       (ex_aop[31:0]),
+             .ea_bop       (ex_bop[31:0]),
+             .ea_funct3    (ex_funct3[2:0]),
+             .cm_flushpipe (cm_flushpipe),
+             .clk          (clk),
+             .rst          (rst));
+    end else begin : gen_no_mul
+        assign {eb_mldone, eb_mlvld, eb_mldst, eb_mldata, eb_hisel,
+                ec_mldone, ec_mldst, ec_mldata} = '0;
+    end
 
 
     // DVU
@@ -2963,25 +3032,30 @@ module LM
     logic [31:0] ex_dvdata;
     assign ex_dvinstvld = ex_exvld & ex_dvinst & ~cm_flushpipe & ~mm_flushpending;
 
-    dvu dvu
-        (
-         // Outputs
-         .ex_dvdone    (ex_dvdone),
-         .ex_dvdoneP   (ex_dvdoneP),
-         .ex_dvdonePP  (ex_dvdonePP),
-         .ex_dvdonePPP (ex_dvdonePPP),
-         .ex_dvdst     (ex_dvdst[4:0]),
-         .ex_dvdata    (ex_dvdata[31:0]),
-         .ea_dvbusy    (ea_dvbusy),
-         // Inputs
-         .ea_dvinstvld (ex_dvinstvld),
-         .ea_dvdst     (ex_aldst[4:0]),
-         .ea_aop       (ex_aop[31:0]),
-         .ea_bop       (ex_bop[31:0]),
-         .ea_funct3    (ex_funct3[2:0]),
-         .clk          (clk),
-         .rst          (rst)
-         /*AUTOINST*/);
+    if (HAS_DIV) begin : gen_div
+        dvu dvu
+            (
+             // Outputs
+             .ex_dvdone    (ex_dvdone),
+             .ex_dvdoneP   (ex_dvdoneP),
+             .ex_dvdonePP  (ex_dvdonePP),
+             .ex_dvdonePPP (ex_dvdonePPP),
+             .ex_dvdst     (ex_dvdst[4:0]),
+             .ex_dvdata    (ex_dvdata[31:0]),
+             .ea_dvbusy    (ea_dvbusy),
+             // Inputs
+             .ea_dvinstvld (ex_dvinstvld),
+             .ea_dvdst     (ex_aldst[4:0]),
+             .ea_aop       (ex_aop[31:0]),
+             .ea_bop       (ex_bop[31:0]),
+             .ea_funct3    (ex_funct3[2:0]),
+             .clk          (clk),
+             .rst          (rst)
+             /*AUTOINST*/);
+    end else begin : gen_no_div
+        assign {ea_dvbusy, ex_dvdonePPP, ex_dvdonePP, ex_dvdoneP,
+                ex_dvdone, ex_dvdst, ex_dvdata} = '0;
+    end
 
     // Inhibit RVT clear: suppress wb0wen when a multi-cycle unit (DIV or LOAD)
     // is still computing the same destination register.  Without this, an ALU
@@ -3788,6 +3862,7 @@ module LM
     end
 
     lsu #(
+        .LOCAL_RAM_1CYCLE(LOCAL_RAM_1CYCLE),
         .ENABLE_PMA(ENABLE_PMA),
         .STOREBUF_DEPTH(LSU_STOREBUF_DEPTH),
         .REGISTERED_STORE_READY(ENABLE_PRECISE_MEMORY || ENABLE_SMODE),
