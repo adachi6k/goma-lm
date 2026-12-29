@@ -31,3 +31,23 @@ dir="$out/01"
 build_tb "${files[@]}" tb.sv
 run_test compact
 run_test zmmul
+
+# A timeout or an unrelated assertion must not count as rejecting an invalid result.
+ulimit -c 0
+for op in sb sh sw; do
+    test="compact-$op"
+    value=1
+    case $op in
+        sb) be=0001 ;;
+        sh) be=0011 ;;
+        sw) be=1111; value=3 ;;
+    esac
+    build_image "$test" compact "-DREPORT_STORE=$op" "-DREPORT_VALUE=$value"
+    if "$dir/obj/Vtb" +hex="$dir/$test.hex" >"$dir/$test.log" 2>&1 ||
+       ! grep -qF "result requires a full-word store of 1, be=$be, data=0000000$value" "$dir/$test.log"; then
+        cat "$dir/$test.log" >&2
+        echo "FAIL: expected rejection of $op result" >&2
+        exit 1
+    fi
+    echo "PASS rejected $op result $value"
+done

@@ -1,3 +1,5 @@
+`include "tb_tohost_pkg.sv"
+
 module tb;
     localparam bit ENABLE_MEXT = 0;
     bit clk, rst = 1;

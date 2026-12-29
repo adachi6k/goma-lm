@@ -92,7 +92,10 @@ loop:
     expect_fault 2, csrw minstret, a1
     expect_fault 2, csrw mcountinhibit, a1
     bne a2, a1, fail
-    li a2, 1
+#ifndef REPORT_VALUE
+#define REPORT_VALUE 1
+#endif
+    li a2, REPORT_VALUE
     j report
 outer:
     mv s5, ra
@@ -117,5 +120,8 @@ fail:
     li a2, 0
 report:
     li t0, 0x10000000
-    sw a2, 0(t0)
+#ifndef REPORT_STORE
+#define REPORT_STORE sw
+#endif
+    REPORT_STORE a2, 0(t0)
     j .

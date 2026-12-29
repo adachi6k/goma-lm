@@ -1,4 +1,5 @@
 `include "tb_mtime_write_check.sv"
+`include "tb_tohost_pkg.sv"
 `include "tb_dcache_bus_kind.sv"
 `include "LMtop_pkg.sv"
 `include "tb_external_irq_source.sv"
@@ -262,13 +263,9 @@ module tb_LM_direct
 `ifdef LM_SURGEFUZZ
             sf_terminal(daddr, dwdata, dstrb);
 `endif
-            $display("Time %0t: tb_LM_direct: mtohost_addr write detected! addr=%h, data=%h",
-                     $time, daddr, dwdata);
-            if (dwdata == 32'h00000001) begin
-                pass = 1;
-            end else begin
-                pass = 0;
-            end
+            $display("Time %0t: tb_LM_direct: mtohost_addr write detected! addr=%h, data=%h, strb=%h",
+                     $time, daddr, dwdata, dstrb);
+            pass = tb_tohost_pkg::success(dwdata, dstrb);
             if (whisper_trace) terminal_seen <= 1'b1;
             else $finish;
         end

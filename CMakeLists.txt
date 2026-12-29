@@ -37,7 +37,7 @@ function(lm_program name arch)
   set(source "${CMAKE_CURRENT_SOURCE_DIR}/${PROG_SOURCE}")
   set(convert "${CMAKE_CURRENT_SOURCE_DIR}/scripts/elf2hex.py")
   set(linker "${CMAKE_CURRENT_SOURCE_DIR}/tests/custom/link.ld")
-  if(name STREQUAL "lm-add-smoke")
+  if(PROG_SOURCE STREQUAL "tests/custom/lm-add-smoke.S")
     # The introductory example uses .text and a fixed tohost address.
     set(layout -Wl,-Ttext=0x80000000)
   else()
@@ -78,6 +78,13 @@ function(lm_program name arch)
 endfunction()
 
 lm_program(lm-add-smoke rv32i direct axi)
+# Reuse the same program and layout for partial tohost stores.
+foreach(op IN ITEMS sb sh)
+  lm_program(lm-add-smoke-${op} rv32i SOURCE tests/custom/lm-add-smoke.S FLAGS -DREPORT_STORE=${op})
+  add_dependencies(lm-add-smoke-image lm-add-smoke-${op}-image)
+endforeach()
+lm_program(lm-add-smoke-bad rv32i SOURCE tests/custom/lm-add-smoke.S FLAGS -DEXPECTED_SUM=43)
+add_dependencies(lm-add-smoke-image lm-add-smoke-bad-image)
 lm_program(rv32ui-p-btype_imm rv32i direct axi)
 lm_program(rv32ui-p-st_ld_nonoverlap_correctness rv32im_zicsr direct axi)
 lm_program(rv32mi-p-mconfigptr rv32i_zicsr direct axi)
@@ -92,6 +99,9 @@ lm_program(rv32i-zmmul rv32im_zicsr axi SIMULATOR simx_axi_zmmul
 add_test(NAME relocated-smoke COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_relocated.py"
   "${CMAKE_CURRENT_BINARY_DIR}/lm-add-smoke.hex"
+  "${CMAKE_CURRENT_BINARY_DIR}/lm-add-smoke-sb.hex"
+  "${CMAKE_CURRENT_BINARY_DIR}/lm-add-smoke-sh.hex"
+  "${CMAKE_CURRENT_BINARY_DIR}/lm-add-smoke-bad.hex"
   "$<TARGET_FILE:simx_direct>" "$<TARGET_FILE:simx>" "$<TARGET_FILE:simx_axi_zmmul>")
 set_tests_properties(relocated-smoke PROPERTIES TIMEOUT 120)
 

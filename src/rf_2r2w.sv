@@ -16,7 +16,8 @@ module rf_2r2w
    input     clk
    );
 
-   logic [31:0]  rf[31:0];
+   // Preserve post-write reads if Gowin infers RAM. Write priority stays below.
+   (* syn_ramstyle = "rw_check" *) logic [31:0] rf[31:0];
 
    always_ff @(posedge clk) begin
       if (wen1 & (widx1 != 5'b0)) rf[widx1] <= wdata1;
