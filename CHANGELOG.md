@@ -3,6 +3,11 @@
 ## Unreleased
 
 <!-- goma-sync:start -->
+<!-- goma-sync:end -->
+
+## 0.1.1 - 2026-12-29
+
+This patch updates the AXI4-Lite wrapper and register files, tightens test result checks and adds integration examples. Existing supported 32-bit AXI port settings are unchanged.
 
 ### Added
 
@@ -21,11 +26,14 @@
 - Added a standalone regression test for AXI4-Lite writes with address-first and data-first handshakes.
 - The standalone tests now check that Direct, both AXI models and Small reject partial result stores and full-word failure codes.
 
-### Files
+### Validation and known limits
 
-- Added `INTEGRATION.md`, `LICENSE.riscv-opcodes`, `THIRD_PARTY_NOTICES.md`, `examples/lm_axi_example.sv`, `filelists/lm_axi.f`, `filelists/lm_core.f`, `tb/tb_tohost_pkg.sv`
-- Changed `CMakeLists.txt`, `README.ja.md`, `README.md`, `scripts/test_relocated.py`, `src/LM_axi_wrapper.sv`, `src/rf_2r1w.sv`, `src/rf_2r2w.sv`, `target/small/checks.svh`, `target/small/compact.S`, `target/small/sim.sh`, `target/small/tb.sv`, `target/small/test.sh`, `tb/tb_LM.sv`, `tb/tb_LM_direct.sv`, `tests/custom/lm-add-smoke.S`
-<!-- goma-sync:end -->
+- Ubuntu 24.04 with Verilator 5.020, CMake, Ninja and the RISC-V GNU bare-metal toolchain. The standalone suite has 20 tests covering Direct, AXI4-Lite, AXI Zmmul, Small and OBI. Synthesis-mode lint covers the core, the AXI wrapper and example, Small and OBI with debug.
+- AXI4-Lite address and data widths are both 32 bits. Enable atomics only for regions where LM is the sole master. The wrapper cannot enforce atomicity against another master.
+- Use defined debug register numbers only. Unsupported abstract register numbers can alias general-purpose registers.
+- Standalone tests do not establish Linux, cache, Sv32 or board-level timing behavior. The Gowin attribute is a synthesis request. Recheck the mapped memory, timing and same-address read behavior on your board. The separate Primer 25K LVT configuration has not been revalidated on hardware.
+
+See the [integration guide](https://github.com/adachi6k/goma-lm/blob/v0.1.1/INTEGRATION.md) and [source notices](https://github.com/adachi6k/goma-lm/blob/v0.1.1/THIRD_PARTY_NOTICES.md).
 
 ## 0.1.0 - 2026-12-29
 
