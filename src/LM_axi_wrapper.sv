@@ -4,6 +4,7 @@
 
 module LM_axi_wrapper #
 (
+  // Compatibility parameters. The axi_pkg ports and LM are fixed at 32 bits.
   parameter int unsigned AXI_AW = 32,
   parameter int unsigned AXI_DW = 32,
   parameter logic [31:0] RESET_VECTOR = 32'h80000000,
@@ -165,9 +166,8 @@ module LM_axi_wrapper #
   //   r_type_fifo     : per-slot 1-bit FIFO (1=data, 0=instruction).
   //   ar_pending      : ARVALID is being held, awaiting arready.
   //
-  // Write-pipeline state (single outstanding, unchanged):
-  //   w_inflight      : AW+W committed, awaiting BVALID.
-  //   aw_phase_done   : AW+W address phase complete, awaiting BVALID.
+  // One LSU write is owned from acceptance through the B handshake.
+  // aw_pending and w_pending mark only the channels still waiting for READY.
   //
   // Arbitration rules:
   //   1. The LSU may issue multiple in-order data reads; data accesses take
@@ -182,6 +182,17 @@ module LM_axi_wrapper #
   localparam int unsigned R_CNT_W = $clog2(MAX_OUTSTANDING_R + 1);
   localparam int unsigned R_IDX_W = $clog2(MAX_OUTSTANDING_R);
   localparam int unsigned R_FIFO_DEPTH = 2**R_IDX_W;  // Round up to power-of-2 for pointer wrapping.
+
+  // Reject mismatches during elaboration and again at time zero for tools
+  // that downgrade elaboration diagnostics (e.g. Verilator -Wno-fatal).
+  if (AXI_AW != 32 || axi_pkg::AXI_AW != 32) begin : gen_invalid_axi_aw
+    $fatal(1, "LM_axi_wrapper requires AXI_AW=32");
+    initial $fatal(1, "LM_axi_wrapper requires AXI_AW=32");
+  end
+  if (AXI_DW != 32 || axi_pkg::AXI_DW != 32) begin : gen_invalid_axi_dw
+    $fatal(1, "LM_axi_wrapper requires AXI_DW=32");
+    initial $fatal(1, "LM_axi_wrapper requires AXI_DW=32");
+  end
 
   initial begin
     if (MAX_OUTSTANDING_R < 2) begin
@@ -204,7 +215,8 @@ module LM_axi_wrapper #
 
   // ---- Write pipeline state (single outstanding) ----
   logic        w_inflight;
-  logic        aw_phase_done;
+  logic        aw_pending;
+  logic        w_pending;
   logic [31:0] aw_addr_q;
   logic [31:0] aw_data_q;
   logic [3:0]  aw_strb_q;
@@ -360,7 +372,8 @@ module LM_axi_wrapper #
       ar_pending_dread <= 1'b0;
       ar_addr_q          <= '0;
       w_inflight         <= 1'b0;
-      aw_phase_done      <= 1'b0;
+      aw_pending         <= 1'b0;
+      w_pending          <= 1'b0;
       aw_addr_q          <= '0;
       aw_data_q          <= '0;
       aw_strb_q          <= '0;
@@ -411,28 +424,22 @@ module LM_axi_wrapper #
         end
       end
 
-      // ---- AW+W / B channel (single outstanding, unchanged) ----
-      if (w_inflight & ~aw_phase_done &
-          aw_slave_i.awready & w_slave_i.wready)
-        aw_phase_done <= 1'b1;
-
-      if (aw_available) begin
-        if (data_write_needed) begin
-          w_inflight    <= 1'b1;
-          aw_phase_done <= aw_slave_i.awready & w_slave_i.wready;
-          aw_addr_q     <= daddr;
-          aw_data_q     <= dwdata;
-          aw_strb_q     <= dstrb;
-          if (!quiet) $display("Time %0t: LM_axi_wrapper: start data-write AW+W, daddr=%h, dwdata=%h",
-                               $time, daddr, dwdata);
-        end else begin
-          if (w_inflight_completing) begin
-            w_inflight    <= 1'b0;
-            aw_phase_done <= 1'b0;
-          end
-        end
+      // A completing B can free the slot for a new write on the same edge.
+      // On the first cycle both VALIDs are driven directly from the LSU.
+      if (aw_available && data_write_needed) begin
+        w_inflight <= 1'b1;
+        aw_pending <= !aw_slave_i.awready;
+        w_pending  <= !w_slave_i.wready;
+        aw_addr_q  <= daddr;
+        aw_data_q  <= dwdata;
+        aw_strb_q  <= dstrb;
+        if (!quiet) $display("Time %0t: LM_axi_wrapper: start data-write AW+W, daddr=%h, dwdata=%h",
+                             $time, daddr, dwdata);
+      end else begin
+        if (aw_slave_i.awready) aw_pending <= 1'b0;
+        if (w_slave_i.wready)   w_pending  <= 1'b0;
+        if (w_inflight_completing) w_inflight <= 1'b0;
       end
-
     end
   end
 
@@ -477,35 +484,25 @@ module LM_axi_wrapper #
     // ---- R channel ----
     r_master_o.rready = rready;
 
-    // ---- AW+W channel ----
-    if (w_inflight & ~aw_phase_done) begin
-      // Slow-slave path: hold AWVALID+WVALID until address phase completes.
+    // Each stalled channel retains its own payload. Never reissue the
+    // accepted half of a write while waiting for the other half or B.
+    if (aw_pending) begin
       aw_master_o.awvalid = 1'b1;
       aw_master_o.awaddr  = aw_addr_q;
       aw_master_o.awprot  = axi_pkg::AXI_PROT_DEFAULT;
-      w_master_o.wvalid   = 1'b1;
-      w_master_o.wdata    = aw_data_q;
-      w_master_o.wstrb    = aw_strb_q;
-      // Enforce simultaneous awready/wready assumption.
-      // synthesis translate_off
-      if (aw_slave_i.awready ^ w_slave_i.wready)
-        $fatal(1, "LM_axi_wrapper: awready=%0b, wready=%0b; design assumes simultaneous assertion.",
-               aw_slave_i.awready, w_slave_i.wready);
-      // synthesis translate_on
-    end else if (aw_available & data_write_needed) begin
-      // New write.
+    end else if (aw_available && data_write_needed) begin
       aw_master_o.awvalid = 1'b1;
       aw_master_o.awaddr  = daddr;
       aw_master_o.awprot  = axi_pkg::AXI_PROT_DEFAULT;
-      w_master_o.wvalid   = 1'b1;
-      w_master_o.wdata    = dwdata;
-      w_master_o.wstrb    = dstrb;
-      // Enforce simultaneous awready/wready assumption.
-      // synthesis translate_off
-      if (aw_slave_i.awready ^ w_slave_i.wready)
-        $fatal(1, "LM_axi_wrapper: awready=%0b, wready=%0b; design assumes simultaneous assertion.",
-               aw_slave_i.awready, w_slave_i.wready);
-      // synthesis translate_on
+    end
+    if (w_pending) begin
+      w_master_o.wvalid = 1'b1;
+      w_master_o.wdata  = aw_data_q;
+      w_master_o.wstrb  = aw_strb_q;
+    end else if (aw_available && data_write_needed) begin
+      w_master_o.wvalid = 1'b1;
+      w_master_o.wdata  = dwdata;
+      w_master_o.wstrb  = dstrb;
     end
 
     // ---- B channel ----

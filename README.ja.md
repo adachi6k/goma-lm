@@ -29,7 +29,7 @@ ctest --test-dir build --no-tests=error --output-on-failure -j 4
 加算、前方分岐、ストアとロードのバイト位置、`mconfigptr` CSR、LR/SC、アトミックメモリ操作を
 両方のモデルで確認します。乗算結果の転送タイミングはDirectで確認します。
 DirectとAXIで乗除算を、AXIのZmmul構成でDIV・REM系の違法命令例外を検査します。
-固定1サイクルSRAM用の `lm-small` と OBI 接続の `obi-smoke` を含む **19件** を実行します。
+固定1サイクルSRAM用の `lm-small` と OBI 接続の `obi-smoke` を含む **20件** を実行します。
 [OBI と Gowin JTAG の接続ガイド](OBI.md) に合成用ファイル一覧と接続条件をまとめています。
 
 | モデル | 実行ファイル | テストベンチ |
@@ -49,11 +49,27 @@ DirectとAXIで乗除算を、AXIのZmmul構成でDIV・REM系の違法命令例
 ctest --test-dir build -V -R '^lm-small$'
 ```
 
+32ビットのAXI4-LiteラッパーではAWREADYとWREADYを独立に制御できます。
+接続先はAW先行、W先行、同時のいずれでも受理でき、両方を受理した後にB応答を1回返します。
+未完了の書き込みは最大1件です。`axi-split-rv32ua-p-amo` で両順序と待ちを検証します。
+
 両テストベンチでRV32Aを有効にしています。AXIラッパー単体では既定で無効です。
 有効にする場合は、アトミック操作の対象領域にアクセスするマスターが1つであることを保証し、
 `ASSUME_SINGLE_MASTER_ATOMIC_REGION=1` を指定してください。
 テストはMモード、Sv32とL1キャッシュ無効で実行します。
 FPGAボード用プロジェクトとLinuxイメージは別管理です。
+
+### AXI4-Lite のバス幅
+
+アドレスとデータは各32ビット、書き込みストローブは4ビット固定です。
+接続の互換性のために残す `AXI_AW` と `AXI_DW` は両方とも32を指定します。
+32以外ではシミュレーションを停止します。Gowin 合成では `$fatal` が無視されることが
+あるため、合成前に配布物のルートで実際の接続と同じ幅を指定して検査してください。
+
+```sh
+verilator --lint-only -DSYNTHESIS -Werror-USERFATAL -Isrc --top-module LM_axi_wrapper \
+  -GAXI_AW=32 -GAXI_DW=32 src/lmdffe.sv src/rvdasm_synth.sv src/LM_axi_wrapper.sv
+```
 
 ## 最初のプログラムを追う
 

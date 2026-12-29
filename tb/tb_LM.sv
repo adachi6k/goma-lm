@@ -118,9 +118,69 @@ module tb_LM
                 else $fatal(1, "flush did not cancel the younger EX RVT entry");
     end
 
-    // The wrapper/slave pair accepts AW and W together and permits only one
-    // outstanding write. Retain the accepted payload until its B handshake;
-    // merely presenting a tohost request is not completion (issue #321).
+    // AXI Interface
+    axi_pkg::aw_master_t aw_master_i;
+    axi_pkg::aw_slave_t  aw_slave_o;
+    axi_pkg::w_master_t  w_master_i;
+    axi_pkg::w_slave_t   w_slave_o;
+    axi_pkg::b_slave_t   b_slave_i;
+    axi_pkg::b_master_t  b_master_o;
+
+    // One write slot. Capture each half exactly once, then use the joined
+    // payload for every side effect and monitor, even if the live bus changes.
+    logic aw_held, w_held;
+    logic [31:0] held_addr, held_data;
+    logic [3:0] held_strb;
+    wire aw_fire = aw_master_i.awvalid && aw_slave_o.awready;
+    wire w_fire = w_master_i.wvalid && w_slave_o.wready;
+    wire write_accepted = (aw_held || aw_fire) && (w_held || w_fire);
+    wire [31:0] write_addr = aw_held ? held_addr : aw_master_i.awaddr;
+    wire [31:0] write_data = w_held ? held_data : w_master_i.wdata;
+    wire [3:0] write_strb = w_held ? held_strb : w_master_i.wstrb;
+
+    // With a seed, force AW first and W first on the first two writes,
+    // then vary READY independently. Zero preserves the original timing.
+    int unsigned write_seed, write_rng;
+    initial if (!$value$plusargs("axi-write-seed=%d", write_seed)) write_seed = 0;
+    logic saw_aw_first, saw_w_first;
+    wire allow_aw = write_seed == 0 || (saw_w_first ? !write_rng[0] : !saw_aw_first || w_held);
+    wire allow_w = write_seed == 0 || (saw_w_first ? !write_rng[13] : saw_aw_first || aw_held);
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            aw_held <= 0;
+            w_held <= 0;
+            saw_aw_first <= 0;
+            saw_w_first <= 0;
+            write_rng <= write_seed;
+        end else begin
+            write_rng <= {write_rng[30:0], ^(write_rng & 32'h8020_0003)};
+            aw_held <= (aw_held || aw_fire) && !write_accepted;
+            w_held <= (w_held || w_fire) && !write_accepted;
+            if (aw_fire) held_addr <= aw_master_i.awaddr;
+            if (w_fire) begin
+                held_data <= w_master_i.wdata;
+                held_strb <= w_master_i.wstrb;
+            end
+            // Check each directed transfer before later random stalls can mask it.
+            if (write_seed != 0 && write_accepted && !saw_w_first) begin
+                if (!saw_aw_first) begin
+                    if (!aw_held) $fatal(1, "first AXI write must accept AW before W");
+                    saw_aw_first <= 1;
+                end else begin
+                    if (!w_held) $fatal(1, "second AXI write must accept W before AW");
+                    saw_w_first <= 1;
+                end
+            end
+            if ((aw_held && aw_master_i.awvalid) || (w_held && w_master_i.wvalid))
+                $fatal(1, "AXI channel reissued before the other half arrived");
+        end
+    end
+    assert property (@(posedge clk) disable iff (rst)
+        aw_master_i.awvalid && !aw_slave_o.awready |=> aw_master_i.awvalid && $stable(aw_master_i));
+    assert property (@(posedge clk) disable iff (rst)
+        w_master_i.wvalid && !w_slave_o.wready |=> w_master_i.wvalid && $stable(w_master_i));
+
+    // Retain the joined payload through B. A request alone is not completion (#321).
     logic tohost_pending;
     logic [31:0] tohost_data;
     logic [3:0] tohost_strb;
@@ -132,11 +192,10 @@ module tb_LM
         end else begin
             if (b_slave_i.bvalid && b_master_o.bready)
                 tohost_pending <= 1'b0;
-            if (aw_master_i.awvalid && aw_slave_o.awready &&
-                w_master_i.wvalid && w_slave_o.wready) begin
-                tohost_pending <= aw_master_i.awaddr == mtohost_addr;
-                tohost_data <= w_master_i.wdata;
-                tohost_strb <= w_master_i.wstrb;
+            if (write_accepted) begin
+                tohost_pending <= write_addr == mtohost_addr;
+                tohost_data <= write_data;
+                tohost_strb <= write_strb;
             end
         end
     end
@@ -156,6 +215,8 @@ module tb_LM
 `endif
             $display("Time %0t: tb_LM: mtohost write completed: data=%h, strb=%h, bresp=%h",
                      $time, tohost_data, tohost_strb, b_slave_i.bresp);
+            if ($test$plusargs("REQUIRE_AXI_SPLIT") && !(saw_aw_first && saw_w_first))
+                $fatal(1, "missing split writes: AW first=%b W first=%b", saw_aw_first, saw_w_first);
             if (EXPECT_ATOMIC_LOCK && !skip_atomic_check && !saw_atomic_lock)
                 $fatal(1, "A-enabled AXI test completed without an atomic lock grant");
             if (EXPECT_ATOMIC_LOCK && !skip_atomic_check && AXI_RESPONSE_DELAY != 0 &&
@@ -209,13 +270,6 @@ module tb_LM
     localparam UART_TX_ADDR = 32'h10000000;
 
 
-    // AXI Interface
-    axi_pkg::aw_master_t aw_master_i;
-    axi_pkg::aw_slave_t  aw_slave_o;
-    axi_pkg::w_master_t  w_master_i;
-    axi_pkg::w_slave_t   w_slave_o;
-    axi_pkg::b_slave_t   b_slave_i;
-    axi_pkg::b_master_t  b_master_o;
     axi_pkg::ar_master_t ar_master_i;
     axi_pkg::ar_slave_t  ar_slave_o;
     axi_pkg::r_slave_t   r_slave_i;
@@ -454,69 +508,66 @@ module tb_LM
             debug_req <= 1'b0;
         end else begin
             next_mtime = mtime + 1;
-            // AW channel
-            aw_slave_o.awready <= ~b_pending & ~b_slave_i.bvalid;
+            aw_slave_o.awready <= !b_pending && !b_slave_i.bvalid && !aw_held && !aw_fire && allow_aw;
+            w_slave_o.wready <= !b_pending && !b_slave_i.bvalid && !w_held && !w_fire && allow_w;
+            if ((b_pending || (b_slave_i.bvalid && !b_master_o.bready)) &&
+                (aw_master_i.awvalid || w_master_i.wvalid))
+                $fatal(1, "single outstanding AXI write reissued before B completion");
 
-            // W channel
-            w_slave_o.wready <= ~b_pending & ~b_slave_i.bvalid;
-
-            // Write data on handshake
-            if (aw_master_i.awvalid && aw_slave_o.awready && w_master_i.wvalid && w_slave_o.wready) begin
-                aw_slave_o.awready <= 1'b0;
-                w_slave_o.wready <= 1'b0;
-                if (is_mem_addr(aw_master_i.awaddr) &&
-                    aw_master_i.awaddr != AXI_BERROR_ADDR) begin
+            if (write_accepted) begin
+                if (is_mem_addr(write_addr) &&
+                    write_addr != AXI_BERROR_ADDR) begin
                     // Main memory write
                     for (int i = 0; i < 4; i++) begin
-                        if (w_master_i.wstrb[i])
-                            mem[(aw_master_i.awaddr - MEM_BASE_ADDR) >> 2][i*8 +: 8] <= w_master_i.wdata[i*8 +: 8];
+                        if (write_strb[i])
+                            mem[(write_addr - MEM_BASE_ADDR) >> 2][i*8 +: 8] <= write_data[i*8 +: 8];
                     end
-                    if (!quiet) $display("Time %0t: tb_LM: Memory Write: addr=%h, data=%h, strb=%h", $time, aw_master_i.awaddr, w_master_i.wdata, w_master_i.wstrb);
-                end else if (aw_master_i.awaddr == CLINT_BASE_ADDR) begin
-                    if (w_master_i.wstrb[0]) clint_msip <= w_master_i.wdata[0];
-                end else if (aw_master_i.awaddr[31:3] == CLINT_MTIME[31:3] &&
-                             !(aw_master_i.awaddr == AXI_BERROR_ADDR)) begin
+                    if (!quiet) $display("Time %0t: tb_LM: Memory Write: addr=%h, data=%h, strb=%h", $time, write_addr, write_data, write_strb);
+                end else if (write_addr == CLINT_BASE_ADDR) begin
+                    if (write_strb[0]) clint_msip <= write_data[0];
+                end else if (write_addr[31:3] == CLINT_MTIME[31:3] &&
+                             !(write_addr == AXI_BERROR_ADDR)) begin
                     // A byte-enabled write replaces the tick and preserves every other byte.
-                    if (|w_master_i.wstrb) begin
+                    if (|write_strb) begin
                         int offset;
-                        offset = aw_master_i.awaddr[2] ? 32 : 0;
+                        offset = write_addr[2] ? 32 : 0;
                         next_mtime = mtime;
                         for (int i = 0; i < 4; i++) begin
-                            if (w_master_i.wstrb[i])
-                                next_mtime[offset + i*8 +: 8] = w_master_i.wdata[i*8 +: 8];
+                            if (write_strb[i])
+                                next_mtime[offset + i*8 +: 8] = write_data[i*8 +: 8];
                         end
                     end
-                end else if (aw_master_i.awaddr == CLINT_MTIMECMP) begin
+                end else if (write_addr == CLINT_MTIMECMP) begin
                     // mtimecmp low word
                     for (int i = 0; i < 4; i++) begin
-                        if (w_master_i.wstrb[i])
-                            mtimecmp[i*8 +: 8] <= w_master_i.wdata[i*8 +: 8];
+                        if (write_strb[i])
+                            mtimecmp[i*8 +: 8] <= write_data[i*8 +: 8];
                     end
-                    if (!quiet) $display("Time %0t: tb_LM: CLINT mtimecmp[31:0] Write: data=%h", $time, w_master_i.wdata);
-                end else if (aw_master_i.awaddr == CLINT_MTIMECMPH) begin
+                    if (!quiet) $display("Time %0t: tb_LM: CLINT mtimecmp[31:0] Write: data=%h", $time, write_data);
+                end else if (write_addr == CLINT_MTIMECMPH) begin
                     // mtimecmp high word
                     for (int i = 0; i < 4; i++) begin
-                        if (w_master_i.wstrb[i])
-                            mtimecmp[32 + i*8 +: 8] <= w_master_i.wdata[i*8 +: 8];
+                        if (write_strb[i])
+                            mtimecmp[32 + i*8 +: 8] <= write_data[i*8 +: 8];
                     end
-                    if (!quiet) $display("Time %0t: tb_LM: CLINT mtimecmp[63:32] Write: data=%h", $time, w_master_i.wdata);
-                end else if (is_uart_addr(aw_master_i.awaddr)) begin
+                    if (!quiet) $display("Time %0t: tb_LM: CLINT mtimecmp[63:32] Write: data=%h", $time, write_data);
+                end else if (is_uart_addr(write_addr)) begin
                     // UART TX: output character
-                    $write("%c", w_master_i.wdata[7:0]);
-                end else if (aw_master_i.awaddr == DEBUG_REQ_ADDR) begin
+                    $write("%c", write_data[7:0]);
+                end else if (write_addr == DEBUG_REQ_ADDR) begin
                     // Debug request MMIO: bit 0 controls debug_req
-                    debug_req <= w_master_i.wdata[0];
-                    if (!quiet) $display("Time %0t: tb_LM: DEBUG_REQ Write: data=%h", $time, w_master_i.wdata);
+                    debug_req <= write_data[0];
+                    if (!quiet) $display("Time %0t: tb_LM: DEBUG_REQ Write: data=%h", $time, write_data);
                 end else begin
-                    if (!quiet) $display("Time %0t: tb_LM: Unmapped Write: addr=%h, data=%h", $time, aw_master_i.awaddr, w_master_i.wdata);
+                    if (!quiet) $display("Time %0t: tb_LM: Unmapped Write: addr=%h, data=%h", $time, write_addr, write_data);
                 end
             end
 
             // B channel
-            if (aw_master_i.awvalid && aw_slave_o.awready && w_master_i.wvalid && w_slave_o.wready) begin
+            if (write_accepted) begin
                 b_pending <= 1'b1;
                 b_delay_count <= AXI_DELAY_W'(AXI_RESPONSE_DELAY);
-                b_slave_i.bresp <= (aw_master_i.awaddr == AXI_BERROR_ADDR) ?
+                b_slave_i.bresp <= (write_addr == AXI_BERROR_ADDR) ?
                                    2'b10 : 2'b00;
             end else if (b_pending && b_delay_count != '0) begin
                 b_delay_count <= b_delay_count - 1'b1;
@@ -599,10 +650,8 @@ module tb_LM
 `endif
     tb_mtime_write_check mtime_write_check (
         .clk(clk), .rst(rst),
-        .accepted(aw_master_i.awvalid && aw_slave_o.awready &&
-            w_master_i.wvalid && w_slave_o.wready &&
-            aw_master_i.awaddr[31:3] == CLINT_MTIME[31:3]),
-        .error(aw_master_i.awaddr == AXI_BERROR_ADDR), .high_word(aw_master_i.awaddr[2]),
-        .strobe(w_master_i.wstrb), .data(w_master_i.wdata), .mtime(mtime)
+        .accepted(write_accepted && write_addr[31:3] == CLINT_MTIME[31:3]),
+        .error(write_addr == AXI_BERROR_ADDR), .high_word(write_addr[2]),
+        .strobe(write_strb), .data(write_data), .mtime(mtime)
     );
 endmodule // tb_LM
