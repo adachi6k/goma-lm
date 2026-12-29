@@ -20,7 +20,9 @@ module ifu
       parameter bit          STREAM = 0,
       parameter bit          EARLY_BTB_UPDATE_INDEX = 0,
       parameter bit          IMMEDIATE_EX_REDIRECT = 1,
-      parameter bit          ALLOW_ZERO_LATENCY_IF_RESPONSE = 1)
+      parameter bit          ALLOW_ZERO_LATENCY_IF_RESPONSE = 1,
+      parameter bit          ENABLE_RAS = 1,
+      parameter bit          LOCAL_RAM_1CYCLE = 0)
     (
 `ifdef LM_VIPT_FETCH_STREAM
      input  logic stream_replay,
@@ -212,7 +214,7 @@ module ifu
     assign ia_btb_pred_taken = ia_btb_lookup_taken && (!ENABLE_SV32 || ia_accepted);
     assign ia_btb_pred_target = (!ENABLE_SV32 || ia_accepted) ? ia_btb_lookup_target : 32'b0;
 
-    assign ia_ras_pred_taken = ia_accepted & (ras_count != '0) & ras_ret_hit;
+    assign ia_ras_pred_taken = ENABLE_RAS & ia_accepted & (ras_count != '0) & ras_ret_hit;
     assign ia_ras_pred_target = (ras_count != '0) ?
                                 ras_stack[ras_top_index] : 32'd0;
     // Select the IA predictor once, before request metadata is queued.  The
@@ -223,7 +225,7 @@ module ifu
                                   ia_btb_pred_target;
 
     always_ff @(posedge clk) begin
-        if (rst) begin
+        if (rst || !ENABLE_RAS) begin
             ras_stack <= '0;
             ras_count <= '0;
             ras_sp <= '0;
@@ -276,7 +278,7 @@ module ifu
     // Two bits represent both bounds, including an extra illegal owner for
     // the assertions below, without a four-bit late-response carry chain.
     // Keep the legacy multiple-outstanding capacity unchanged.
-    localparam int unsigned OUTSTANDING_W = ENABLE_SV32 ? 2 : 4;
+    localparam int unsigned OUTSTANDING_W = LOCAL_RAM_1CYCLE ? 3 : (ENABLE_SV32 ? 2 : 4);
     localparam int unsigned IF_META_DEPTH = 1 << OUTSTANDING_W;
     localparam logic [OUTSTANDING_W-1:0] OUTSTANDING_MAX = '1;
     logic [OUTSTANDING_W-1:0] if_outstanding_cnt;
@@ -329,7 +331,7 @@ module ifu
                   ~cm_flushpipe & ~nn_cm_redirect_pending & ~if_redirect_rsp_vld;
 
     if (ENABLE_SV32) begin : gen_parallel_pc
-        wire nn_ras_lookup_taken = (ras_count != '0) && ras_ret_hit;
+        wire nn_ras_lookup_taken = ENABLE_RAS && (ras_count != '0) && ras_ret_hit;
         wire nn_lookup_taken = nn_ras_lookup_taken || ia_btb_lookup_taken;
         wire [31:0] nn_lookup_target = nn_ras_lookup_taken ?
             ia_ras_pred_target : ia_btb_lookup_target;
@@ -615,12 +617,18 @@ module ifu
         .rdrdy (if_skid_meta_vld),
         .rdvld (irvalid & if_skid_meta_vld),
         .din   (if_req_meta),
-        .wrvld (!ENABLE_SV32 & ireq_accepted & ~if_meta_bypass),
+        .wrvld (!LOCAL_RAM_1CYCLE & !ENABLE_SV32 & ireq_accepted & ~if_meta_bypass),
         .wrrdy (if_skid_meta_wrrdy),
         .rst   (rst),
         .clk   (clk)
     );
-    if (ENABLE_SV32) begin : gen_single_fetch_meta
+    if (LOCAL_RAM_1CYCLE) begin : gen_local_fetch_meta
+        always_ff @(posedge clk) begin
+            if_rsp_meta_vld <= !rst && ireq_accepted;
+            if (ireq_accepted) if_rsp_meta <= if_req_meta;
+        end
+        assign if_rsp_meta_wrrdy = 1'b1;
+    end else if (ENABLE_SV32) begin : gen_single_fetch_meta
         // Flush must not clear this identity: the stale response still needs
         // its original PC/prediction/generation when IFU drains it.
         always_ff @(posedge clk) begin

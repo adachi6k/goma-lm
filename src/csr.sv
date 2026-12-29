@@ -13,7 +13,9 @@ module csr
       // interrupt entry uses this CSR's live IRQ selector. Default users
       // continue to supply the actual cause for either kind of trap.
       parameter bit INTERNAL_IRQ_CAUSE = 1'b0,
-      parameter bit EXTERNAL_TIME = 1'b0)
+      parameter bit EXTERNAL_TIME = 1'b0,
+      parameter bit ENABLE_MEXT = 1,
+      parameter bit MINIMAL_CSR = 0)
     (
      // CSR read/write interface
      output logic [31:0] csr_mtvec_out,   // mtvec register value (trap vector)
@@ -610,37 +612,56 @@ module csr
         end
     endgenerate
 
-    // 0x320: mcountinhibit — CY (bit 0), IR (bit 2); M=0x00000005 masks to bits 0,2
     logic [31:0] csr_mcountinhibit;
-    csreg #(32'h00000005, 32'h00000000) csreg_mcountinhibit
-        (.dout(csr_mcountinhibit), .en(csr_mcountinhibit_wr),
-         .din(cm_csr_setclr), .mask(cm_csr_upmask), .rst(rst), .clk(clk));
-
-    // Shared debug controls for cycle, instret, and the platform timer.
     logic        dcsr_stopcount;
     logic        dcsr_stoptime;
-
-    // Machine counter halves are writable; cycle/cycleh are read-only aliases.
-    // A write takes priority over counting and preserves the unwritten half,
-    // including during mcountinhibit.CY and debug stopcount.
     logic [63:0] csr_cycle;
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            csr_cycle <= 64'b0;
-        end else if (csr_mcycleh_wr) begin
-            csr_cycle[63:32] <= (csr_cycle[63:32] & cm_csr_upmask) |
-                                (cm_csr_setclr & ~cm_csr_upmask);
-        end else if (csr_mcycle_wr) begin
-            csr_cycle[31:0] <= (csr_cycle[31:0] & cm_csr_upmask) |
-                               (cm_csr_setclr & ~cm_csr_upmask);
-        end else if (!csr_mcountinhibit[0] && !(debug_mode & dcsr_stopcount)) begin
-            csr_cycle <= csr_cycle + 1;
-        end
-    end
-    // 0xC01: time
     logic [63:0] csr_time;
-    assign mtime_stop = debug_mode & dcsr_stoptime;
-    generate
+    logic [63:0] csr_minstret;
+    logic [31:0] csr_mhartid;
+    logic [2:0]  dcsr_cause;
+    logic        dcsr_ebreakm;
+    logic        dcsr_ebreaku;
+    logic        dcsr_ebreaks;
+    logic        dcsr_step;
+    logic [31:0] csr_dpc;
+    logic [31:0] csr_dscratch0;
+    logic [31:0] csr_dscratch1;
+    logic [31:0] csr_dcsr;
+
+    if (MINIMAL_CSR) begin : gen_minimal_csr
+        assign mtime_stop = 1'b0;
+        assign csr_dcsr_ebreakm = 1'b0;
+        assign csr_dcsr_ebreaku = 1'b0;
+        assign csr_dcsr_ebreaks = 1'b0;
+        assign csr_dcsr_step = 1'b0;
+        assign dcsr_prv = PRIV_M;
+        assign {csr_mhartid, csr_dpc, csr_minstret, csr_mcountinhibit,
+                csr_dcsr, csr_dscratch0, csr_dscratch1, csr_cycle, csr_time} = '0;
+    end else begin : gen_full_csr
+        // 0x320: mcountinhibit — CY (bit 0), IR (bit 2); M=0x00000005 masks to bits 0,2
+        csreg #(32'h00000005, 32'h00000000) csreg_mcountinhibit
+            (.dout(csr_mcountinhibit), .en(csr_mcountinhibit_wr),
+             .din(cm_csr_setclr), .mask(cm_csr_upmask), .rst(rst), .clk(clk));
+
+        // Machine counter halves are writable; cycle/cycleh are read-only aliases.
+        // A write takes priority over counting and preserves the unwritten half,
+        // including during mcountinhibit.CY and debug stopcount.
+        always_ff @(posedge clk) begin
+            if (rst) begin
+                csr_cycle <= 64'b0;
+            end else if (csr_mcycleh_wr) begin
+                csr_cycle[63:32] <= (csr_cycle[63:32] & cm_csr_upmask) |
+                                    (cm_csr_setclr & ~cm_csr_upmask);
+            end else if (csr_mcycle_wr) begin
+                csr_cycle[31:0] <= (csr_cycle[31:0] & cm_csr_upmask) |
+                                   (cm_csr_setclr & ~cm_csr_upmask);
+            end else if (!csr_mcountinhibit[0] && !(debug_mode & dcsr_stopcount)) begin
+                csr_cycle <= csr_cycle + 1;
+            end
+        end
+        // 0xC01: time
+        assign mtime_stop = debug_mode & dcsr_stoptime;
         if (EXTERNAL_TIME) begin : gen_external_time
             assign csr_time = mtime_value;
         end else begin : gen_internal_time
@@ -651,136 +672,126 @@ module csr
                     csr_time <= csr_time + 1;
             end
         end
-    endgenerate
-    // 0xB02/0xC02: minstret/instret — 64-bit retire counter
-    // minstret (0xB02/0xB82) is M-mode R/W; instret/instreth (0xC02/0xC82) are read-only shadows.
-    // Write to minstret/minstreth takes priority over the retire auto-increment.
-    // mcountinhibit.IR (bit 2) suppresses the auto-increment when set.
-    logic [63:0] csr_minstret;
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            csr_minstret <= 64'b0;
-        end else if (csr_minstreth_wr) begin
-            csr_minstret[63:32] <= (csr_minstret[63:32] & cm_csr_upmask) |
-                                   (cm_csr_setclr & ~cm_csr_upmask);
-        end else if (csr_minstret_wr) begin
-            csr_minstret[31:0]  <= (csr_minstret[31:0] & cm_csr_upmask) |
-                                   (cm_csr_setclr & ~cm_csr_upmask);
-        end else if (!csr_mcountinhibit[2] && !(debug_mode & dcsr_stopcount) && instret) begin
-            csr_minstret <= csr_minstret + 64'd1;
-        end
-    end
-    // 0xF14: mhartid
-    logic [31:0] csr_mhartid;
-    assign csr_mhartid = 32'b0;
 
-    // ================================================================
-    // Debug CSRs
-    // ================================================================
-
-    // 0x7B0: dcsr — Debug Control and Status Register
-    // Writable fields: ebreakm (bit 15), stopcount (bit 10),
-    // stoptime (bit 9), step (bit 2), prv (bits 1:0)
-    // Read-only fields: xdebugver (bits 31:28) = 4, cause (bits 8:6)
-    logic [2:0]  dcsr_cause;
-    logic        dcsr_ebreakm;
-    logic        dcsr_ebreaku;
-    logic        dcsr_ebreaks;
-    logic        dcsr_step;
-
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            dcsr_cause   <= 3'b0;
-            dcsr_ebreakm <= 1'b0;
-            dcsr_ebreaku <= 1'b0;
-            dcsr_ebreaks <= 1'b0;
-            dcsr_prv    <= PRIV_M;
-            dcsr_stopcount <= 1'b0;
-            dcsr_stoptime  <= 1'b0;
-            dcsr_step    <= 1'b0;
-        end else if (cm_debug_entry) begin
-            dcsr_cause <= cm_debug_cause;  // 1=ebreak, 3=haltreq, 4=step
-            // Single-step saves the privilege at the NEXT instruction, including
-            // MRET and synchronous traps, even when entry shares their commit.
-            dcsr_prv <= cm_excp_vld ? csr_trap_target_priv :
-                        cm_mret ? csr_mstatus_mpp :
-                        (ENABLE_SMODE && cm_sret) ?
-                            (csr_mstatus_spp ? PRIV_S : PRIV_U) : priv_mode;
-        end else if (csr_dcsr_wr) begin
-            dcsr_prv <= legal_priv((dcsr_prv & cm_csr_upmask[1:0]) |
-                                   (cm_csr_setclr[1:0] & ~cm_csr_upmask[1:0]));
-            dcsr_ebreaku <= ENABLE_UMODE &
-                ((dcsr_ebreaku & cm_csr_upmask[12]) |
-                 (cm_csr_setclr[12] & ~cm_csr_upmask[12]));
-            dcsr_ebreaks <= ENABLE_SMODE &
-                ((dcsr_ebreaks & cm_csr_upmask[13]) |
-                 (cm_csr_setclr[13] & ~cm_csr_upmask[13]));
-            dcsr_ebreakm   <= (dcsr_ebreakm   & cm_csr_upmask[15]) |
-                              (cm_csr_setclr[15] & ~cm_csr_upmask[15]);
-            dcsr_stopcount <= (dcsr_stopcount & cm_csr_upmask[10]) |
-                              (cm_csr_setclr[10] & ~cm_csr_upmask[10]);
-            dcsr_stoptime  <= (dcsr_stoptime  & cm_csr_upmask[9])  |
-                              (cm_csr_setclr[9]  & ~cm_csr_upmask[9]);
-            dcsr_step      <= (dcsr_step      & cm_csr_upmask[2])  |
-                              (cm_csr_setclr[2]  & ~cm_csr_upmask[2]);
-        end
-    end
-
-    wire [31:0] csr_dcsr = {4'd4,           // [31:28] xdebugver
-                            12'b0,          // [27:16] reserved
-                            dcsr_ebreakm,   // [15]    ebreakm
-                            1'b0,           // [14]    reserved
-                            dcsr_ebreaks,   // [13]    ebreaks
-                            dcsr_ebreaku,   // [12]    ebreaku
-                            1'b0,           // [11]    reserved (stepie)
-                            dcsr_stopcount, // [10]    stopcount
-                            dcsr_stoptime,  // [9]     stoptime
-                            dcsr_cause,     // [8:6]   cause
-                            2'b0,           // [5:4]   reserved / mprven
-                            1'b0,           // [3]     nmip
-                            dcsr_step,      // [2]     step (single-step mode)
-                            dcsr_prv};      // [1:0]   return privilege
-
-    assign csr_dcsr_ebreakm = dcsr_ebreakm;
-    assign csr_dcsr_ebreaku = dcsr_ebreaku;
-    assign csr_dcsr_ebreaks = dcsr_ebreaks;
-    assign csr_dcsr_step    = dcsr_step;
-
-    // 0x7B1: dpc — Debug PC (WARL: IALIGN=32, bits 1:0 always zero)
-    logic [31:0] csr_dpc;
-    if (ENABLE_SV32) begin : gen_late_dpc
-        (* syn_keep = 1 *) wire [31:0] nn_local_dpc = csr_dpc_wr ?
-            (((csr_dpc & cm_csr_upmask) | (cm_csr_setclr & ~cm_csr_upmask)) &
-             32'hfffffffc) : csr_dpc;
+        // 0xB02/0xC02: minstret/instret — 64-bit retire counter
+        // minstret (0xB02/0xB82) is M-mode R/W; instret/instreth (0xC02/0xC82) are read-only shadows.
+        // Write to minstret/minstreth takes priority over the retire auto-increment.
+        // mcountinhibit.IR (bit 2) suppresses the auto-increment when set.
         always_ff @(posedge clk) begin
-            if (rst) csr_dpc <= 32'b0;
-            else csr_dpc <= cm_debug_entry ? {cm_debug_entry_pc[31:2], 2'b00} : nn_local_dpc;
+            if (rst) begin
+                csr_minstret <= 64'b0;
+            end else if (csr_minstreth_wr) begin
+                csr_minstret[63:32] <= (csr_minstret[63:32] & cm_csr_upmask) |
+                                       (cm_csr_setclr & ~cm_csr_upmask);
+            end else if (csr_minstret_wr) begin
+                csr_minstret[31:0]  <= (csr_minstret[31:0] & cm_csr_upmask) |
+                                       (cm_csr_setclr & ~cm_csr_upmask);
+            end else if (!csr_mcountinhibit[2] && !(debug_mode & dcsr_stopcount) && instret) begin
+                csr_minstret <= csr_minstret + 64'd1;
+            end
         end
-    end else begin : gen_legacy_dpc
-    always_ff @(posedge clk) begin
-        if (rst)
-            csr_dpc <= 32'b0;
-        else if (cm_debug_entry)
-            csr_dpc <= {cm_debug_entry_pc[31:2], 2'b00};
-        else if (csr_dpc_wr)
-            csr_dpc <= ((csr_dpc & cm_csr_upmask) |
-                        (cm_csr_setclr & ~cm_csr_upmask)) &
-                       32'hfffffffc;
+        // 0xF14: mhartid
+        assign csr_mhartid = 32'b0;
+
+        // ================================================================
+        // Debug CSRs
+        // ================================================================
+
+        // 0x7B0: dcsr — Debug Control and Status Register
+        // Writable fields: ebreakm (bit 15), stopcount (bit 10),
+        // stoptime (bit 9), step (bit 2), prv (bits 1:0)
+        // Read-only fields: xdebugver (bits 31:28) = 4, cause (bits 8:6)
+
+        always_ff @(posedge clk) begin
+            if (rst) begin
+                dcsr_cause   <= 3'b0;
+                dcsr_ebreakm <= 1'b0;
+                dcsr_ebreaku <= 1'b0;
+                dcsr_ebreaks <= 1'b0;
+                dcsr_prv    <= PRIV_M;
+                dcsr_stopcount <= 1'b0;
+                dcsr_stoptime  <= 1'b0;
+                dcsr_step    <= 1'b0;
+            end else if (cm_debug_entry) begin
+                dcsr_cause <= cm_debug_cause;  // 1=ebreak, 3=haltreq, 4=step
+                // Single-step saves the privilege at the NEXT instruction, including
+                // MRET and synchronous traps, even when entry shares their commit.
+                dcsr_prv <= cm_excp_vld ? csr_trap_target_priv :
+                            cm_mret ? csr_mstatus_mpp :
+                            (ENABLE_SMODE && cm_sret) ?
+                                (csr_mstatus_spp ? PRIV_S : PRIV_U) : priv_mode;
+            end else if (csr_dcsr_wr) begin
+                dcsr_prv <= legal_priv((dcsr_prv & cm_csr_upmask[1:0]) |
+                                       (cm_csr_setclr[1:0] & ~cm_csr_upmask[1:0]));
+                dcsr_ebreaku <= ENABLE_UMODE &
+                    ((dcsr_ebreaku & cm_csr_upmask[12]) |
+                     (cm_csr_setclr[12] & ~cm_csr_upmask[12]));
+                dcsr_ebreaks <= ENABLE_SMODE &
+                    ((dcsr_ebreaks & cm_csr_upmask[13]) |
+                     (cm_csr_setclr[13] & ~cm_csr_upmask[13]));
+                dcsr_ebreakm   <= (dcsr_ebreakm   & cm_csr_upmask[15]) |
+                                  (cm_csr_setclr[15] & ~cm_csr_upmask[15]);
+                dcsr_stopcount <= (dcsr_stopcount & cm_csr_upmask[10]) |
+                                  (cm_csr_setclr[10] & ~cm_csr_upmask[10]);
+                dcsr_stoptime  <= (dcsr_stoptime  & cm_csr_upmask[9])  |
+                                  (cm_csr_setclr[9]  & ~cm_csr_upmask[9]);
+                dcsr_step      <= (dcsr_step      & cm_csr_upmask[2])  |
+                                  (cm_csr_setclr[2]  & ~cm_csr_upmask[2]);
+            end
+        end
+
+        assign csr_dcsr = {4'd4,           // [31:28] xdebugver
+                                12'b0,          // [27:16] reserved
+                                dcsr_ebreakm,   // [15]    ebreakm
+                                1'b0,           // [14]    reserved
+                                dcsr_ebreaks,   // [13]    ebreaks
+                                dcsr_ebreaku,   // [12]    ebreaku
+                                1'b0,           // [11]    reserved (stepie)
+                                dcsr_stopcount, // [10]    stopcount
+                                dcsr_stoptime,  // [9]     stoptime
+                                dcsr_cause,     // [8:6]   cause
+                                2'b0,           // [5:4]   reserved / mprven
+                                1'b0,           // [3]     nmip
+                                dcsr_step,      // [2]     step (single-step mode)
+                                dcsr_prv};      // [1:0]   return privilege
+
+        assign csr_dcsr_ebreakm = dcsr_ebreakm;
+        assign csr_dcsr_ebreaku = dcsr_ebreaku;
+        assign csr_dcsr_ebreaks = dcsr_ebreaks;
+        assign csr_dcsr_step    = dcsr_step;
+
+        // 0x7B1: dpc — Debug PC (WARL: IALIGN=32, bits 1:0 always zero)
+        if (ENABLE_SV32) begin : gen_late_dpc
+            (* syn_keep = 1 *) wire [31:0] nn_local_dpc = csr_dpc_wr ?
+                (((csr_dpc & cm_csr_upmask) | (cm_csr_setclr & ~cm_csr_upmask)) &
+                 32'hfffffffc) : csr_dpc;
+            always_ff @(posedge clk) begin
+                if (rst) csr_dpc <= 32'b0;
+                else csr_dpc <= cm_debug_entry ? {cm_debug_entry_pc[31:2], 2'b00} : nn_local_dpc;
+            end
+        end else begin : gen_legacy_dpc
+            always_ff @(posedge clk) begin
+                if (rst)
+                    csr_dpc <= 32'b0;
+                else if (cm_debug_entry)
+                    csr_dpc <= {cm_debug_entry_pc[31:2], 2'b00};
+                else if (csr_dpc_wr)
+                    csr_dpc <= ((csr_dpc & cm_csr_upmask) |
+                                (cm_csr_setclr & ~cm_csr_upmask)) &
+                               32'hfffffffc;
+            end
+        end
+
+        // 0x7B2: dscratch0 — Debug scratch register 0
+        csreg #(32'hffffffff, 32'h00000000) csreg_dscratch0
+            (.dout(csr_dscratch0), .en(csr_dscratch0_wr),
+             .din(cm_csr_setclr), .mask(cm_csr_upmask), .rst(rst), .clk(clk));
+
+        // 0x7B3: dscratch1 — Debug scratch register 1
+        csreg #(32'hffffffff, 32'h00000000) csreg_dscratch1
+            (.dout(csr_dscratch1), .en(csr_dscratch1_wr),
+             .din(cm_csr_setclr), .mask(cm_csr_upmask), .rst(rst), .clk(clk));
     end
-
-    end
-
-    // 0x7B2: dscratch0 — Debug scratch register 0
-    logic [31:0] csr_dscratch0;
-    csreg #(32'hffffffff, 32'h00000000) csreg_dscratch0
-        (.dout(csr_dscratch0), .en(csr_dscratch0_wr),
-         .din(cm_csr_setclr), .mask(cm_csr_upmask), .rst(rst), .clk(clk));
-
-    // 0x7B3: dscratch1 — Debug scratch register 1
-    logic [31:0] csr_dscratch1;
-    csreg #(32'hffffffff, 32'h00000000) csreg_dscratch1
-        (.dout(csr_dscratch1), .en(csr_dscratch1_wr),
-         .din(cm_csr_setclr), .mask(cm_csr_upmask), .rst(rst), .clk(clk));
 
     // CSR Read Selector (EX-stage timing)
     always_comb begin
@@ -797,13 +808,14 @@ module csr
             12'h144: csrrdata = ENABLE_SMODE ? (csr_mip & csr_mideleg) : 32'b0;
             12'h180: csrrdata = csr_satp;
             12'h300: csrrdata = csr_mstatus;
-            12'h301: csrrdata = 32'h40001100 | {31'b0, ENABLE_AEXT} |
+            // misa: RV32I with optional M/A/B/S/U. Zmmul alone leaves M clear.
+            // B (bit 1) covers Zba, Zbb and Zbs, excluding Zbc.
+            12'h301: csrrdata = 32'h40000100 |
+                                (ENABLE_MEXT ? 32'h00001000 : 32'b0) |
+                                (ENABLE_AEXT ? 32'h00000001 : 32'b0) |
                                 (ENABLE_BEXT ? 32'h00000002 : 32'b0) |
                                 (ENABLE_UMODE ? 32'h00100000 : 32'b0) |
                                 (ENABLE_SMODE ? 32'h00040000 : 32'b0);
-                                                     // misa: RV32 I+M, optional A/B/S/U
-                                                     // B (bit 1) = Zba+Zbb+Zbs (ratified April 2024);
-                                                     // Zbc (carry-less multiply) is NOT part of ratified B
             12'h304: csrrdata = csr_mie;
             12'h302: csrrdata = csr_medeleg;
             12'h303: csrrdata = csr_mideleg;

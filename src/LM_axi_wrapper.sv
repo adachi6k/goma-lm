@@ -35,7 +35,9 @@ module LM_axi_wrapper #
   parameter lm_region_pkg::region_map_t REGIONS = lm_region_pkg::legacy_map(
       LSU_FORWARD_BASE, LSU_FORWARD_MASK, 32'b0, 32'b0, 32'b0, 32'b0,
       ATOMIC_BASE, ATOMIC_MASK, ATOMIC_REGION2_ENABLE, ATOMIC_REGION2_BASE, ATOMIC_REGION2_MASK,
-      LSU_FORWARD_BASE, LSU_FORWARD_MASK)
+      LSU_FORWARD_BASE, LSU_FORWARD_MASK),
+  parameter bit          ENABLE_MEXT = 1,
+  parameter bit          ENABLE_ZMMUL = 0
 )
 (
   // AXI4-Lite Interface
@@ -93,6 +95,7 @@ module LM_axi_wrapper #
        .ENABLE_BEXT(ENABLE_BEXT),
        .ENABLE_ZICOND(ENABLE_ZICOND),
        .ENABLE_AEXT(ENABLE_AEXT),
+       .ENABLE_MEXT(ENABLE_MEXT), .ENABLE_ZMMUL(ENABLE_ZMMUL),
        .ENABLE_UMODE(ENABLE_UMODE),
        .ENABLE_PMA(ENABLE_PMA),
        .ENABLE_PRECISE_MEMORY(ENABLE_PRECISE_MEMORY),

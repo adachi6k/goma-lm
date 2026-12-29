@@ -7,6 +7,8 @@
 
 module tb_LM
     #(parameter bit ENABLE_ZICOND = 1,
+      parameter bit ENABLE_MEXT = 1,
+      parameter bit ENABLE_ZMMUL = 0,
       parameter bit ENABLE_AEXT = 1,
       parameter bit ENABLE_UMODE = 0,
       parameter bit ENABLE_SMODE = 0,
@@ -226,6 +228,7 @@ module tb_LM
 
     // This testbench is the only AXI master accessing the memory model.
     LM_axi_wrapper #(.ENABLE_ZICOND(ENABLE_ZICOND),
+                     .ENABLE_MEXT(ENABLE_MEXT), .ENABLE_ZMMUL(ENABLE_ZMMUL),
                      .ENABLE_AEXT(ENABLE_AEXT),
                      .ENABLE_UMODE(ENABLE_UMODE),
                      .ENABLE_SMODE(ENABLE_SMODE),
