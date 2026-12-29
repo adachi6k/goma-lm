@@ -32,7 +32,7 @@ test addition, forward branches, store/load byte lanes, the `mconfigptr` CSR,
 LR/SC and atomic memory operations. A multiplier forwarding timing test runs
 only on the direct model. Both models check RV32M results. The AXI Zmmul
 model checks illegal-instruction traps for division and remainder.
-Expect **19 passing tests**, including `lm-small` and `obi-smoke`.
+Expect **20 passing tests**, including `lm-small` and `obi-smoke`.
 See [OBI and Gowin JTAG](OBI.md) for the RTL file list and integration notes.
 
 | Model | Executable | Testbench |
@@ -52,11 +52,28 @@ To run individual checks, use these commands from the package root.
 ctest --test-dir build -V -R '^lm-small$'
 ```
 
+The 32-bit AXI4-Lite wrapper accepts independent AWREADY and WREADY timing.
+The slave may accept either channel first or both together. Return one B
+response after accepting both. Only one write can be outstanding.
+`axi-split-rv32ua-p-amo` checks both orders and stalls during atomic operations.
+
 Both testbenches enable RV32A. The AXI wrapper defaults to atomics off.
 Only enable atomics when the atomic region has a single master and set
 `ASSUME_SINGLE_MASTER_ATOMIC_REGION=1` to declare that guarantee.
 The tests run in machine mode without Sv32 or L1 caches. Board projects and Linux
 images are maintained separately.
+
+### AXI4-Lite widths
+
+Both address and data ports are fixed at 32 bits, with four byte strobes.
+Keep `AXI_AW` and `AXI_DW` at 32 for compatibility with existing integrations.
+Other values stop simulation. Gowin synthesis may ignore `$fatal`, so run
+this check from the package root with your actual width settings before synthesis.
+
+```sh
+verilator --lint-only -DSYNTHESIS -Werror-USERFATAL -Isrc --top-module LM_axi_wrapper \
+  -GAXI_AW=32 -GAXI_DW=32 src/lmdffe.sv src/rvdasm_synth.sv src/LM_axi_wrapper.sv
+```
 
 ## Follow the first program
 
