@@ -3,7 +3,7 @@
 ## Unreleased
 
 <!-- goma-sync:start -->
-- Changed `README.ja.md`, `README.md`
+- Changed `README.ja.md`, `README.md`, `target/small/README.md`, `target/small/checks.svh`, `target/small/compact.S`
 <!-- goma-sync:end -->
 
 ## 0.1.0 - 2026-12-29

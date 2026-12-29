@@ -52,6 +52,9 @@ the two write sources share a physical port. Verify RAM-to-register timing per t
 Only machine synchronous traps and the CSR subset in LM.sv are supported.
 This is a restricted embedded target, not a full privileged platform.
 compact.S covers load dependencies, traps, unsupported CSRs and redirects.
+It checks all four byte stores and both aligned halfword stores by reading
+back the full word, including untouched bytes. The bench requires all four
+byte enables on the result store.
 zmmul.S checks misa, results of supported instructions, and traps with
 preserved rd for DIV, DIVU, REM and REMU.
 The bench checks load destination and single-port write exclusivity.
