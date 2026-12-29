@@ -6,6 +6,18 @@ This file tracks notable changes to Goma LM. The format follows
 ## [Unreleased]
 
 <!-- goma-sync:start -->
+
+### Changed
+
+- The AXI guide and example now explain how to enable instruction access faults and when a failed fetch can still supply instruction data.
+
+<details>
+<summary>Changed files</summary>
+
+- Changed `INTEGRATION.md`, `examples/lm_axi_example.sv`
+
+</details>
+
 <!-- goma-sync:end -->
 
 ## [0.1.1] - 2026-12-29
