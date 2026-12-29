@@ -3,6 +3,25 @@
 #include <cstdlib>
 #include <string>
 
+#ifdef LM_STANDALONE
+#include <filesystem>
+#endif
+
+inline std::string lm_default_hex(const char* executable)
+{
+#ifdef LM_STANDALONE
+    namespace fs = std::filesystem;
+    // Resolve PATH and symlink launches on Linux, independent of the working directory.
+    std::error_code ec;
+    auto path = fs::read_symlink("/proc/self/exe", ec);
+    if (ec) path = fs::absolute(executable);
+    return (path.parent_path() / "lm-add-smoke.hex").string();
+#else
+    (void)executable;
+    return "../tests/dhrystone.hex";
+#endif
+}
+
 // CTest supplies an absolute waveform path; direct invocation keeps its default.
 inline const char* lm_fst_path(const char* fallback)
 {
