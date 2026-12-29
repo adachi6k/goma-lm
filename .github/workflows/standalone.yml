@@ -28,13 +28,15 @@ jobs:
         working-directory: target/small
         run: verilator --lint-only -DSYNTHESIS -I../../src --top-module core -f rtl.f
 
-      - name: Lint AXI4-Lite
+      - name: Lint the published native core list
+        run: verilator --lint-only -DSYNTHESIS -Isrc --top-module LM -f filelists/lm_core.f
+
+      - name: Lint the published AXI4-Lite list and wiring example
         run: |
-          # Reuse the shared core sources through LM.sv in the synthesis list.
-          sed '/^src\/LM\.sv$/q' filelists/lm_obi_debug.f > "$RUNNER_TEMP/core.f"
-          grep -Fxq src/LM.sv "$RUNNER_TEMP/core.f"
-          verilator --lint-only -DSYNTHESIS -Isrc --top-module LM_axi_wrapper \
-            -f "$RUNNER_TEMP/core.f" src/LM_axi_wrapper.sv
+          verilator --lint-only -DSYNTHESIS -Isrc -Werror-USERFATAL --top-module LM_axi_wrapper \
+            -GAXI_AW=32 -GAXI_DW=32 -f filelists/lm_axi.f
+          verilator --lint-only -DSYNTHESIS -Isrc --top-module lm_axi_example \
+            -f filelists/lm_axi.f examples/lm_axi_example.sv
 
       - name: Lint OBI with debug support
         run: |
