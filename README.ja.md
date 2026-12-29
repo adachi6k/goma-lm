@@ -14,6 +14,8 @@ Git、サブモジュール、ネットワーク接続、FPGA開発ツールは�
 Goma（ごま）はプロセッサファミリー名、LMはこのコアのグレード名です。
 RTLのモジュール名は `LM` です。
 
+[AXI4-Lite とコアの接続ガイド](INTEGRATION.md) に配線例、合成用ファイル一覧、構成別の検証範囲をまとめています。
+
 ## Ubuntu 24.04でビルドしてテストする
 
 ```sh
@@ -68,7 +70,7 @@ FPGAボード用プロジェクトとLinuxイメージは別管理です。
 
 ```sh
 verilator --lint-only -DSYNTHESIS -Werror-USERFATAL -Isrc --top-module LM_axi_wrapper \
-  -GAXI_AW=32 -GAXI_DW=32 src/lmdffe.sv src/rvdasm_synth.sv src/LM_axi_wrapper.sv
+  -GAXI_AW=32 -GAXI_DW=32 -f filelists/lm_axi.f
 ```
 
 ## 最初のプログラムを追う
@@ -95,6 +97,8 @@ ctest --test-dir build -V -R '^direct-lm-add-smoke$'
 公開済みの版と `main` の未リリース分は[変更履歴](https://github.com/adachi6k/goma-lm/blob/main/CHANGELOG.md)で確認できます。
 
 ## ライセンス
+
+[出典とライセンスの一覧](THIRD_PARTY_NOTICES.md)に、生成済みRTLの変更手順とバージョン間の互換性方針も記載しています。
 
 Goma LM独自のソースと文書には[Apache-2.0](LICENSE)を適用します。
 JTAG と PULP のライセンスは [OBI.md](OBI.md) に記載しています。
