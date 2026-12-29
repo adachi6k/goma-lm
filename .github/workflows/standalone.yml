@@ -28,13 +28,15 @@ jobs:
         working-directory: target/small
         run: verilator --lint-only -DSYNTHESIS -I../../src --top-module core -f rtl.f
 
-      - name: Lint AXI4-Lite
+      - name: Lint the published native core list
+        run: verilator --lint-only -DSYNTHESIS -Isrc --top-module LM -f filelists/lm_core.f
+
+      - name: Lint the published AXI4-Lite list and wiring example
         run: |
-          # Reuse the shared core sources through LM.sv in the synthesis list.
-          sed '/^src\/LM\.sv$/q' filelists/lm_obi_debug.f > "$RUNNER_TEMP/core.f"
-          grep -Fxq src/LM.sv "$RUNNER_TEMP/core.f"
-          verilator --lint-only -DSYNTHESIS -Isrc --top-module LM_axi_wrapper \
-            -f "$RUNNER_TEMP/core.f" src/LM_axi_wrapper.sv
+          verilator --lint-only -DSYNTHESIS -Isrc -Werror-USERFATAL --top-module LM_axi_wrapper \
+            -GAXI_AW=32 -GAXI_DW=32 -f filelists/lm_axi.f
+          verilator --lint-only -DSYNTHESIS -Isrc --top-module lm_axi_example \
+            -f filelists/lm_axi.f examples/lm_axi_example.sv
 
       - name: Lint OBI with debug support
         run: |
@@ -49,14 +51,23 @@ jobs:
       - name: Run standalone tests
         run: ctest --test-dir build --no-tests=error --output-on-failure -j 4 --output-junit results.xml
 
-      - name: Check that all models ran
+      - name: Check that all 20 baseline tests ran
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 
           tests = {t.attrib["name"] for t in ET.parse("build/results.xml").iter("testcase")
                    if t.get("status") == "run"}
-          required = {"direct-lm-add-smoke", "axi-lm-add-smoke", "axi-rv32i-zmmul", "lm-small", "obi-smoke"}
-          if len(tests) < 19 or required - tests:
+          # Pin the published baseline so an unrelated new test cannot mask a loss.
+          paired = (
+              "lm-add-smoke", "rv32ui-p-btype_imm", "rv32ui-p-st_ld_nonoverlap_correctness",
+              "rv32mi-p-mconfigptr", "rv32ua-p-lrsc", "rv32ua-p-amo", "rv32m",
+          )
+          required = {f"{bus}-{name}" for bus in ("direct", "axi") for name in paired}
+          required.update({
+              "direct-rv32ui-p-mul_bypass_lat", "axi-rv32i-zmmul", "axi-split-rv32ua-p-amo",
+              "relocated-smoke", "lm-small", "obi-smoke",
+          })
+          if required - tests:
               raise SystemExit(f"Ran {len(tests)} tests. Missing required tests: {sorted(required - tests)}")
           PY
