@@ -61,7 +61,10 @@ images are maintained separately.
 ## Follow the first program
 
 [The addition test](tests/custom/lm-add-smoke.S) computes 19 + 23 and
-stores 1 for success or 3 for failure at `0x80001000`. Run it again with
+stores 1 for success or 3 for failure at `0x80001000`. Success requires a full
+word store. The `relocated-smoke` test also checks that Direct and both AXI
+models reject byte and halfword results and a full-word failure code of 3.
+Run the addition test again with
 
 ```sh
 ctest --test-dir build -V -R '^direct-lm-add-smoke$'

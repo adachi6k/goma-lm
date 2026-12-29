@@ -10,7 +10,8 @@ module rf_2r1w (
     input  logic [31:0] wdata,
     input  logic        clk
 );
-    logic [31:0] rf [0:31];
+    // Preserve the post-write value if Gowin folds a read address FF into RAM.
+    (* syn_ramstyle = "rw_check" *) logic [31:0] rf [0:31];
 
     always_ff @(posedge clk) begin
         if (wen && widx != 0) rf[widx] <= wdata;

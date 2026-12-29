@@ -66,8 +66,8 @@
             if (bus.a.we && bus.a.be == 4'hf)
                 $display("store %08x %08x", bus.a.addr, bus.a.wdata);
             if (bus.a.we && bus.a.addr == 32'h10000000) begin
-                if (bus.a.be !== 4'hf)
-                    $fatal(1, "result requires a full-word store, be=%b", bus.a.be);
+                if (!tb_tohost_pkg::success(bus.a.wdata, bus.a.be))
+                    $fatal(1, "result requires a full-word store of 1, be=%b, data=%08x", bus.a.be, bus.a.wdata);
                 $display("result %08x", bus.a.wdata);
                 $finish;
             end else if (bus.a.addr[31:14] != 18'h20000)

@@ -1,4 +1,5 @@
 `include "tb_mtime_write_check.sv"
+`include "tb_tohost_pkg.sv"
 `include "tb_dcache_bus_kind.sv"
 `include "axi_pkg.sv"
 `include "tb_external_irq_source.sv"
@@ -167,8 +168,7 @@ module tb_LM
                 $fatal(1, "IRQ/debug priority test did not reach the MM-to-CM race");
             if (clear_timer_on_mm_candidate && !saw_irq_revalidation)
                 $fatal(1, "IRQ revalidation test did not reject a stale MM decision");
-            if (b_slave_i.bresp == 2'b00 && tohost_strb == 4'b1111 &&
-                tohost_data == 32'h00000001) begin
+            if (b_slave_i.bresp == 2'b00 && tb_tohost_pkg::success(tohost_data, tohost_strb)) begin
                 pass = 1;
             end else begin
                 pass = 0;
