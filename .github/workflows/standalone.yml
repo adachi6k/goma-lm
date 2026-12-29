@@ -1,0 +1,62 @@
+name: Standalone verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install build and simulation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build verilator python3 \
+            zlib1g-dev liblz4-dev gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
+
+      - name: Lint LM Small
+        working-directory: target/small
+        run: verilator --lint-only -DSYNTHESIS -I../../src --top-module core -f rtl.f
+
+      - name: Lint AXI4-Lite
+        run: |
+          # Reuse the shared core sources through LM.sv in the synthesis list.
+          sed '/^src\/LM\.sv$/q' filelists/lm_obi_debug.f > "$RUNNER_TEMP/core.f"
+          grep -Fxq src/LM.sv "$RUNNER_TEMP/core.f"
+          verilator --lint-only -DSYNTHESIS -Isrc --top-module LM_axi_wrapper \
+            -f "$RUNNER_TEMP/core.f" src/LM_axi_wrapper.sv
+
+      - name: Lint OBI with debug support
+        run: |
+          verilator --lint-only -DSYNTHESIS -Isrc -Ivendor/pulp-platform/common_cells/include \
+            --top-module LM_obi_wrapper tb/obi.vlt -f filelists/lm_obi_debug.f
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build -j 4
+
+      - name: Run standalone tests
+        run: ctest --test-dir build --no-tests=error --output-on-failure -j 4 --output-junit results.xml
+
+      - name: Check that all models ran
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          tests = {t.attrib["name"] for t in ET.parse("build/results.xml").iter("testcase")
+                   if t.get("status") == "run"}
+          required = {"direct-lm-add-smoke", "axi-lm-add-smoke", "axi-rv32i-zmmul", "lm-small", "obi-smoke"}
+          if len(tests) < 19 or required - tests:
+              raise SystemExit(f"Ran {len(tests)} tests. Missing required tests: {sorted(required - tests)}")
+          PY
