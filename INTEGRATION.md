@@ -75,6 +75,13 @@ RAM 移動時にはリンク位置、リセット先、アドレスデコード�
   the other stalls. The master holds only the pending half stable. Apply the
   write once and return one B after both transfers. One write can be
   outstanding. The next can start on the B handshake edge.
+- The wrapper and example default to `ENABLE_PRECISE_MEMORY=0`. On an
+  instruction fetch, an R response with SLVERR or DECERR can still supply
+  instruction data. The core does not see a fetch error in this mode.
+  If instruction memory can return errors, set `ENABLE_PRECISE_MEMORY=1`
+  and provide a trap handler. An error on a fetch that reaches execution
+  raises an instruction access fault (cause 1). A fetch discarded after
+  a branch redirect still needs its response but must not cause a trap.
 - A is off by default. Before setting `ENABLE_AEXT=1` and
   `ASSUME_SINGLE_MASTER_ATOMIC_REGION=1`, ensure LM is the sole master in
   **every** atomic region. Check `ATOMIC_BASE`, `ATOMIC_MASK` and any second
@@ -88,6 +95,14 @@ RAM 移動時にはリンク位置、リセット先、アドレスデコード�
 未完了読み出しの上限は既定8件、設定の最小値は2件です。
 AW と W は順不同で、先に受理した側を保存し、両方揃ったら一度だけ書いて B を返します。
 未完了書き込みは最大1件で、B 受理と同時に次を開始できます。
+
+ラッパーと接続例の既定値は `ENABLE_PRECISE_MEMORY=0` です。命令フェッチ時に
+SLVERR または DECERR が返ってもコアにエラーが伝わらず、応答データが命令として
+実行される場合があります。命令メモリがエラーを返す構成では
+`ENABLE_PRECISE_MEMORY=1` に設定し、トラップハンドラを用意してください。
+実行経路のフェッチエラーは命令アクセス例外（原因コード 1）になります。
+分岐で破棄されるフェッチにも応答を返しますが、そのエラーでは例外を起こしません。
+
 A 拡張は既定で無効です。上記2つのパラメータを有効にできるのは全アトミック領域で
 LM だけがアクセスする場合です。内部ロックは DMA を排除できず、外部書き込みで
 LR/SC 予約を無効化することもできません。

@@ -15,6 +15,9 @@ module lm_axi_example (
 );
   LM_axi_wrapper #(
       .RESET_VECTOR(32'h8000_0000),
+      // At 0, fetch errors do not trap and RDATA may execute as instructions.
+      // Set to 1 and provide a trap handler if instruction reads can fail.
+      .ENABLE_PRECISE_MEMORY(1'b0),
       .ENABLE_AEXT(1'b0)
   ) cpu (
       .clk, .rst, .quiet(1'b1),
