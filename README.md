@@ -15,6 +15,8 @@ packages are installed.
 
 Goma is the processor family and LM is the grade. The RTL module is named `LM`.
 
+See [AXI4-Lite and native core integration](INTEGRATION.md) for wiring, synthesis lists and test coverage.
+
 ## Build and test on Ubuntu 24.04
 
 ```sh
@@ -72,7 +74,7 @@ this check from the package root with your actual width settings before synthesi
 
 ```sh
 verilator --lint-only -DSYNTHESIS -Werror-USERFATAL -Isrc --top-module LM_axi_wrapper \
-  -GAXI_AW=32 -GAXI_DW=32 src/lmdffe.sv src/rvdasm_synth.sv src/LM_axi_wrapper.sv
+  -GAXI_AW=32 -GAXI_DW=32 -f filelists/lm_axi.f
 ```
 
 ## Follow the first program
@@ -100,6 +102,8 @@ The [changelog](https://github.com/adachi6k/goma-lm/blob/main/CHANGELOG.md)
 lists released versions and pending changes on `main`.
 
 ## License
+
+See the [source and license guide](THIRD_PARTY_NOTICES.md) for component notices, generated RTL and version compatibility.
 
 Goma LM's original sources and documentation use [Apache-2.0](LICENSE).
 See the [JTAG and PULP license notices](OBI.md).
