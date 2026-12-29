@@ -8,7 +8,8 @@ English · [日本語](README.ja.md)
 
 Goma LM is a five-stage, in-order RV32IM core written in
 SystemVerilog. This source package includes [the core](src/LM.sv), its
-[AXI4-Lite wrapper](src/LM_axi_wrapper.sv) and two Verilator simulators.
+[AXI4-Lite](src/LM_axi_wrapper.sv) and [OBI](src/LM_obi_wrapper.sv) wrappers, Verilator simulators and
+[LM Small](target/small/README.md) for single-cycle SRAM (RV32I_Zmmul, 2R1W).
 It builds without Git, submodules, downloads or FPGA tools once the following
 packages are installed.
 
@@ -25,23 +26,36 @@ cmake --build build -j 4
 ctest --test-dir build --no-tests=error --output-on-failure -j 4
 ```
 
-The build assembles [seven programs](tests/custom/) from source. Both models
+The build assembles [the basic programs](tests/custom/) and the
+[multiply and divide tests](target/small/zmmul.S) from source. Both models
 test addition, forward branches, store/load byte lanes, the `mconfigptr` CSR,
 LR/SC and atomic memory operations. A multiplier forwarding timing test runs
-only on the direct model. Expect **13 passing tests** in the base package.
-The ScreenV package includes an eighth program and a **14th test**,
-`screenv-obi`. See `SCREENV.md` in that package for the OBI and JTAG file list.
+only on the direct model. Both models check RV32M results. The AXI Zmmul
+model checks illegal-instruction traps for division and remainder.
+Expect **19 passing tests**, including `lm-small` and `obi-smoke`.
+See [OBI and Gowin JTAG](OBI.md) for the RTL file list and integration notes.
 
 | Model | Executable | Testbench |
 | --- | --- | --- |
 | Direct memory, one-cycle responses | `build/simx_direct` | [tb_LM_direct](tb/tb_LM_direct.sv) |
 | AXI4-Lite, single master | `build/simx` | [tb_LM](tb/tb_LM.sv) |
+| AXI4-Lite, Zmmul without division | `build/simx_axi_zmmul` | [tb_LM](tb/tb_LM.sv) |
+
+Without an image argument each executable runs `lm-add-smoke.hex` from its own directory.
+Keep this file beside the executables when moving them.
+To run individual checks, use these commands from the package root.
+
+```sh
+./build/simx_direct
+./build/simx -q build/rv32m.hex
+./build/simx_axi_zmmul -q build/rv32i-zmmul.hex
+ctest --test-dir build -V -R '^lm-small$'
+```
 
 Both testbenches enable RV32A. The AXI wrapper defaults to atomics off.
 Only enable atomics when the atomic region has a single master and set
 `ASSUME_SINGLE_MASTER_ATOMIC_REGION=1` to declare that guarantee.
-The tests run in machine mode without Sv32 or L1 caches. OBI and Gowin
-debug are available in the ScreenV package. Board projects and Linux
+The tests run in machine mode without Sv32 or L1 caches. Board projects and Linux
 images are maintained separately.
 
 ## Follow the first program
@@ -62,6 +76,6 @@ and [linker script](tests/custom/link.ld).
 ## License
 
 Goma LM's original sources and documentation use [Apache-2.0](LICENSE).
-The ScreenV package includes separate notices in `SCREENV.md` for JTAG and PULP.
+See the [JTAG and PULP license notices](OBI.md).
 [The generated decoder](src/rvdasm.sv) identifies
 [riscv-opcodes](https://github.com/riscv/riscv-opcodes) as its encoding source.

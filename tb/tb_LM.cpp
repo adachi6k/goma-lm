@@ -28,6 +28,7 @@ int main(int argc, char **argv, char **env)
     constexpr int OPT_DEPIPE_FILTER_DEBUG_MODE = 1000;
 
     int opt;
+    const std::string default_hex = lm_default_hex(argv[0]);
     const char *mem_name = nullptr;
     uint32_t max_cycles = 100000;
     int quiet = 0;
@@ -56,7 +57,7 @@ int main(int argc, char **argv, char **env)
             printf("\n");
             printf("Arguments:\n");
             printf("  HEXFILE          Path to the memory image file in hex format.\n");
-            printf("                   Defaults to ../tests/dhrystone.hex if omitted.\n");
+            printf("                   Defaults to %s if omitted.\n", default_hex.c_str());
             printf("\n");
             printf("Options:\n");
             printf("  -c <N>           Maximum number of simulation cycles (default: 100000).\n");
@@ -114,7 +115,7 @@ int main(int argc, char **argv, char **env)
     // Verilated::scopesDump();                     // for debug
     svSetScope(svGetScopeFromName("TOP.tb_LM"));
     if (mem_name == NULL) {
-        mem_name = "../tests/dhrystone.hex";
+        mem_name = default_hex.c_str();
     }
     printf("mem_name = %s\n", mem_name);
     top->do_readmemh_file(mem_name);

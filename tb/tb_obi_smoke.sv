@@ -36,11 +36,11 @@ module GW_JTAG (
     endtask
 endmodule
 
-// Minimal ScreenV bus fixture. No graphics RTL or FPGA tools required.
-module tb_screenv_obi;
+// Minimal OBI bus fixture. No FPGA tools required.
+module tb_obi_smoke;
     import lm_fpga_region_pkg::*;
 `ifdef SYNTHESIS
-    initial $fatal(1, "screenv-obi requires the simulation assertions");
+    initial $fatal(1, "obi-smoke requires the simulation assertions");
 `endif
     localparam logic [31:0] RAM = 32'h2000_0000, MASK = 32'hffff_0000;
     localparam logic [31:0] REPORT = 32'h1000_0020;
@@ -57,7 +57,7 @@ module tb_screenv_obi;
         repeat (5) @(negedge clk);
         rst = 0;
         repeat (4000) @(posedge clk);
-        $fatal(1, "No valid ScreenV report");
+        $fatal(1, "No valid OBI report");
     end
 
     obi_pkg::obi_req_t cpu, bus;
@@ -224,7 +224,7 @@ module tb_screenv_obi;
             $fatal(1, "dmactive clear did not release reset");
         @(negedge clk);
         stall = 0;
-        $display("PASS ScreenV debugger reset after stalled fetch and SBA write");
+        $display("PASS OBI debugger reset after stalled fetch and SBA write");
     end
 
     bit fetched, stored, loaded;
@@ -254,7 +254,7 @@ module tb_screenv_obi;
                 if (!stub_returned) $fatal(1, "no disabled DM fetch response");
                 if (!byte_replied || mem[SBA_ADDR[15:2]] != 32'hbad0_5afe)
                     $fatal(1, "lost SBA byte write across dmactive clear");
-                $display("PASS ScreenV OBI: SRAM store/load and MMIO report 42");
+                $display("PASS OBI: SRAM store/load and MMIO report 42");
                 $finish;
             end else if ((addr & MASK) != RAM) begin
                 $fatal(1, "Unexpected address %h", addr);

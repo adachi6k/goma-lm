@@ -8,7 +8,7 @@
 
 Goma LMは、SystemVerilogで記述した5段インオーダーのRV32IMコアです。
 この配布版には[コア本体](src/LM.sv)、[AXI4-Liteラッパー](src/LM_axi_wrapper.sv)、
-Verilator用のシミュレータ2種類を収録しています。次のパッケージを導入すれば、
+Verilator用のシミュレータと [LM Small](target/small/README.md)（RV32I_Zmmul、2R1W）を収録しています。次のパッケージを導入すれば、
 Git、サブモジュール、ネットワーク接続、FPGA開発ツールは不要です。
 
 Goma（ごま）はプロセッサファミリー名、LMはこのコアのグレード名です。
@@ -25,23 +25,34 @@ cmake --build build -j 4
 ctest --test-dir build --no-tests=error --output-on-failure -j 4
 ```
 
-ビルド時に[7本のテストプログラム](tests/custom/)をアセンブルします。
+ビルド時に[基本テスト](tests/custom/)と[乗除算テスト](target/small/zmmul.S)をアセンブルします。
 加算、前方分岐、ストアとロードのバイト位置、`mconfigptr` CSR、LR/SC、アトミックメモリ操作を
 両方のモデルで確認します。乗算結果の転送タイミングはDirectで確認します。
-基本版は合計**13件**です。ScreenV版では8本目のプログラムでOBI接続を確認する
-`screenv-obi` が加わり、合計**14件**になります。接続手順と外部RTLの
-ライセンス表示はScreenV版の `SCREENV.md` にあります。
+DirectとAXIで乗除算を、AXIのZmmul構成でDIV・REM系の違法命令例外を検査します。
+固定1サイクルSRAM用の `lm-small` と OBI 接続の `obi-smoke` を含む **19件** を実行します。
+[OBI と Gowin JTAG の接続ガイド](OBI.md) に合成用ファイル一覧と接続条件をまとめています。
 
 | モデル | 実行ファイル | テストベンチ |
 | --- | --- | --- |
 | Direct（1サイクル応答） | `build/simx_direct` | [tb_LM_direct](tb/tb_LM_direct.sv) |
 | AXI4-Lite（シングルマスター） | `build/simx` | [tb_LM](tb/tb_LM.sv) |
+| AXI4-Lite（Zmmul、除算なし） | `build/simx_axi_zmmul` | [tb_LM](tb/tb_LM.sv) |
+
+各実行ファイルは引数を省略すると実行ファイルと同じ場所の `lm-add-smoke.hex` を実行します。
+実行ファイルを移動するときは、このファイルも一緒に移動してください。
+個別の実行例を示します。
+
+```sh
+./build/simx_direct
+./build/simx -q build/rv32m.hex
+./build/simx_axi_zmmul -q build/rv32i-zmmul.hex
+ctest --test-dir build -V -R '^lm-small$'
+```
 
 両テストベンチでRV32Aを有効にしています。AXIラッパー単体では既定で無効です。
 有効にする場合は、アトミック操作の対象領域にアクセスするマスターが1つであることを保証し、
 `ASSUME_SINGLE_MASTER_ATOMIC_REGION=1` を指定してください。
 テストはMモード、Sv32とL1キャッシュ無効で実行します。
-OBIとGowinデバッグ回路はScreenV版に収録しています。
 FPGAボード用プロジェクトとLinuxイメージは別管理です。
 
 ## 最初のプログラムを追う
@@ -62,5 +73,6 @@ ctest --test-dir build -V -R '^direct-lm-add-smoke$'
 ## ライセンス
 
 Goma LM独自のソースと文書には[Apache-2.0](LICENSE)を適用します。
+JTAG と PULP のライセンスは [OBI.md](OBI.md) に記載しています。
 [生成済みデコーダ](src/rvdasm.sv)は命令エンコーディングの出典として
 [riscv-opcodes](https://github.com/riscv/riscv-opcodes)を明記しています。

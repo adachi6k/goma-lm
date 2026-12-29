@@ -1,7 +1,7 @@
-# Standalone ScreenV integration test using the synthesis decoder and OBI cut.
+# Standalone OBI integration test using the synthesis decoder and OBI cut.
 find_program(VERILATOR_BIN NAMES verilator REQUIRED)
-set(firmware "${CMAKE_CURRENT_BINARY_DIR}/screenv-obi")
-set(model "${CMAKE_CURRENT_BINARY_DIR}/screenv-model")
+set(firmware "${CMAKE_CURRENT_BINARY_DIR}/obi-smoke")
+set(model "${CMAKE_CURRENT_BINARY_DIR}/obi-model")
 set(rtl_list filelists/lm_obi_debug.f)
 file(STRINGS "${rtl_list}" rtl)
 # The fixture models the device's USER2 pins in place of the FPGA black box.
@@ -12,18 +12,18 @@ file(GLOB includes CONFIGURE_DEPENDS src/*.sv src/*.svh
 add_custom_command(OUTPUT "${firmware}.hex" BYPRODUCTS "${firmware}.elf"
   COMMAND "${RISCV_GCC}" -march=rv32im -mabi=ilp32 -nostdlib
     -Wl,--no-relax -Wl,--build-id=none -Wl,-Ttext=0x20000000
-    -o "${firmware}.elf" tests/custom/screenv-obi.S
+    -o "${firmware}.elf" tests/custom/obi-smoke.S
   COMMAND "${Python3_EXECUTABLE}" scripts/elf2hex.py --objcopy "${RISCV_OBJCOPY}"
     "${firmware}.elf" -o "${firmware}.hex"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS tests/custom/screenv-obi.S scripts/elf2hex.py VERBATIM)
+  DEPENDS tests/custom/obi-smoke.S scripts/elf2hex.py VERBATIM)
 set(platform target/fpga_common/rtl_top/lm_fpga_region_pkg.sv)
-add_custom_command(OUTPUT "${model}/Vtb_screenv_obi"
-  COMMAND "${VERILATOR_BIN}" --binary --timing --assert --top-module tb_screenv_obi
+add_custom_command(OUTPUT "${model}/Vtb_obi_smoke"
+  COMMAND "${VERILATOR_BIN}" --binary --timing --assert --top-module tb_obi_smoke
     --Mdir "${model}" -Isrc -Ivendor/pulp-platform/common_cells/include
-    tb/screenv.vlt ${rtl} "${platform}" tb/tb_screenv_obi.sv
+    tb/obi.vlt ${rtl} "${platform}" tb/tb_obi_smoke.sv
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS ${rtl} ${includes} ${rtl_list} ${platform} tb/screenv.vlt tb/tb_screenv_obi.sv VERBATIM)
-add_custom_target(screenv_obi ALL DEPENDS "${model}/Vtb_screenv_obi" "${firmware}.hex")
-add_test(NAME screenv-obi COMMAND "${model}/Vtb_screenv_obi" "+hex=${firmware}.hex")
-set_tests_properties(screenv-obi PROPERTIES TIMEOUT 30 PASS_REGULAR_EXPRESSION "PASS ScreenV OBI")
+  DEPENDS ${rtl} ${includes} ${rtl_list} ${platform} tb/obi.vlt tb/tb_obi_smoke.sv VERBATIM)
+add_custom_target(obi_smoke ALL DEPENDS "${model}/Vtb_obi_smoke" "${firmware}.hex")
+add_test(NAME obi-smoke COMMAND "${model}/Vtb_obi_smoke" "+hex=${firmware}.hex")
+set_tests_properties(obi-smoke PROPERTIES TIMEOUT 30 PASS_REGULAR_EXPRESSION "PASS OBI: SRAM store/load and MMIO report 42")
