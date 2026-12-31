@@ -10,6 +10,8 @@ Goma LM is a five-stage, in-order RV32IM core written in
 SystemVerilog. This source package includes [the core](src/LM.sv), its
 [AXI4-Lite](src/LM_axi_wrapper.sv) and [OBI](src/LM_obi_wrapper.sv) wrappers, Verilator simulators and
 [LM Small](target/small/README.md) for single-cycle SRAM (RV32I_Zmmul, 2R1W).
+[Small DSP](target/small/dsp.md) optionally adds Zba, Zicond, all eight RV32 indexed
+loads from Zilx draft 0.9 and five instructions from P draft 0.61, including PACK.
 It builds without Git, submodules, downloads or FPGA tools once the following
 packages are installed.
 
@@ -34,7 +36,7 @@ test addition, forward branches, store/load byte lanes, the `mconfigptr` CSR,
 LR/SC and atomic memory operations. A multiplier forwarding timing test runs
 only on the direct model. Both models check RV32M results. The AXI Zmmul
 model checks illegal-instruction traps for division and remainder.
-Expect **20 passing tests**, including `lm-small` and `obi-smoke`.
+Expect **21 passing tests**, including `lm-small`, `lm-small-dsp` and `obi-smoke`.
 See [OBI and Gowin JTAG](OBI.md) for the RTL file list and integration notes.
 
 | Model | Executable | Testbench |

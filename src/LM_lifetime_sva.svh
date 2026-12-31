@@ -244,6 +244,18 @@
     lifetime_reached_reg_cm_pmp_write_encoding: cover property (@(posedge clk) disable iff (rst || !ENABLE_PMP) mm_cmvld);
     lifetime_waited_reg_cm_pmp_write_encoding: cover property (@(posedge clk) disable iff (rst || !ENABLE_PMP) !mm_cmvld);
     end
+    lifetime_hold_reg_mm_saturate: assert property (@(posedge clk) disable iff (rst)
+        !ex_idone |=> $stable(mm_saturate));
+    lifetime_capture_reg_mm_saturate: assert property (@(posedge clk) disable iff (rst)
+        ex_idone |=> (mm_saturate) === $past(ex_saturate));
+    lifetime_reached_reg_mm_saturate: cover property (@(posedge clk) disable iff (rst) ex_idone);
+    lifetime_waited_reg_mm_saturate: cover property (@(posedge clk) disable iff (rst) !ex_idone);
+    lifetime_hold_reg_cm_saturate: assert property (@(posedge clk) disable iff (rst)
+        !mm_cmvld |=> $stable(cm_saturate));
+    lifetime_capture_reg_cm_saturate: assert property (@(posedge clk) disable iff (rst)
+        mm_cmvld |=> (cm_saturate) === $past(mm_saturate));
+    lifetime_reached_reg_cm_saturate: cover property (@(posedge clk) disable iff (rst) mm_cmvld);
+    lifetime_waited_reg_cm_saturate: cover property (@(posedge clk) disable iff (rst) !mm_cmvld);
     lifetime_hold_reg_mm_aldst: assert property (@(posedge clk) disable iff (rst)
         !ex_idone |=> $stable(mm_aldst));
     lifetime_capture_reg_mm_aldst: assert property (@(posedge clk) disable iff (rst)

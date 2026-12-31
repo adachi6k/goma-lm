@@ -1,6 +1,10 @@
 # LM Small
 
-LM Small is a small-area core for single-cycle SRAM. Its ISA is fixed at RV32I_Zmmul.
+LM Small is a small-area core for single-cycle SRAM. The default `core` remains fixed at RV32I_Zmmul.
+Choose [Small DSP](dsp.md) for optional Zba, Zicond, draft Zilx 0.9 and
+five instructions from P draft 0.61, including PACK. The [dual-port interface](ports.md) works with either
+preset. The shared-port instructions below describe the original `core`.
+
 After configuring LM with CMake, run
 `ctest --test-dir build --no-tests=error --output-on-failure -R '^lm-small$'`.
 This uses the same RISC-V GCC and objcopy as the other ISA tests.
@@ -9,7 +13,7 @@ LM Small does not require riscv-dbg. Set `CROSS` if the prefix differs from
 `riscv64-unknown-elf-`.
 
 Use [rtl.f](rtl.f) from this directory. It selects the single-entry LSU
-and the fixed Small top. LM.sv includes the 2R1W register file in src/rf_2r1w.sv directly.
+and all three Small tops. LM.sv includes the 2R1W register file in src/rf_2r1w.sv directly.
 
 ```sh
 cd target/small
@@ -25,13 +29,35 @@ normal response handshake with `LOCAL_RAM_1CYCLE=0`.
 [direct.sv](direct.sv) fixes ENABLE_MEXT=0 and ENABLE_ZMMUL=1. Multiplication
 is available, DIV/REM instructions trap, and misa.M reads as zero. The top
 has no ISA parameters. LM and its AXI and OBI wrappers remain configurable.
-In the LM development tree, `lm-local-isa` tests the other three M/Zmmul
+In the LM development tree, `lm-small-isa` tests the other three M/Zmmul
 combinations on the same memory interface, including simultaneous divider
 and load completion with the standard 2R2W register file.
 
 The standalone package also builds `simx_axi_zmmul` for the queued LSU
 and full CSR set. Run `ctest --test-dir build -R zmmul` after building.
 The LM development tree additionally tests the OBI wrapper with Zmmul.
+
+## Shared configuration
+
+[CPU settings](../../src/lm_small_cpu.svh) are shared by both memory
+interfaces. [Single-port arbitration](../../src/lm_small_shared_port.svh)
+gives data priority. The memory timing parameter `LOCAL_RAM_1CYCLE` is unchanged.
+
+### Migrating from v0.1.1
+
+Users of `core` can update [rtl.f](rtl.f) and the sources together.
+For custom wrappers that included `lm_local_port.svh`, replace the include
+with the following block inside the module. Keep the existing ENABLE_MEXT
+and ENABLE_ZMMUL values. See [direct.sv](direct.sv) for the fixed preset.
+
+```systemverilog
+localparam bit ENABLE_ZBA = 0, ENABLE_ZBB = 0, ENABLE_ZBS = 0, ENABLE_ZICOND = 0;
+localparam bit ENABLE_PEXT_SMALL_DSP = 0, ENABLE_ZILX = 0;
+`include "lm_small_shared_port.svh"
+```
+
+旧ヘッダーを直接使う場合は上記の設定と新しいファイル名に移行してください。
+`core` のポートと既定の命令セットに変更はありません。
 
 ## Local memory contract
 

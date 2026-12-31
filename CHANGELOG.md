@@ -7,14 +7,29 @@ This file tracks notable changes to Goma LM. The format follows
 
 <!-- goma-sync:start -->
 
+### Added
+
+- Small DSP optionally adds Zba, Zicond, all eight RV32 loads from Zilx draft 0.9 and five instructions from P draft 0.61 including PACK, with xsat and xcsr.
+- LM, AXI and OBI expose ENABLE_PEXT_SMALL_DSP and ENABLE_ZILX, both disabled by default.
+- Small now supports separate instruction and data ports for fixed one-cycle SRAM.
+- Added arithmetic, instruction and concurrent SRAM regression tests for Small.
+- Select Zba, Zbb and Zbs independently on LM, AXI and OBI, with ENABLE_BEXT retained as their default.
+
 ### Changed
 
 - The AXI guide and example now explain how to enable instruction access faults and when a failed fetch can still supply instruction data.
+- Small shares CPU settings across both SRAM interfaces. See target/small/README.md for the new feature settings in custom wrappers.
+
+### Removed
+
+- Replace lm_local_port.svh with lm_small_shared_port.svh and define the optional features as shown in target/small/direct.sv.
 
 <details>
 <summary>Changed files</summary>
 
-- Changed `INTEGRATION.md`, `examples/lm_axi_example.sv`
+- Added `src/lm_small_cpu.svh`, `src/lm_small_shared_port.svh`, `target/small/dsp.md`, `target/small/dsp.sv`, `target/small/dsp_test.S`, `target/small/dsp_test.sh`, `target/small/dsp_test.sv`, `target/small/dsp_test_vectors.py`, `target/small/ports.S`, `target/small/ports.md`, `target/small/ports.sh`, `target/small/ports_tb.sv`, `target/small/test_dsp.sh`, `tb/tb_mlu_dsp.cpp`
+- Changed `CMakeLists.txt`, `INTEGRATION.md`, `README.ja.md`, `README.md`, `examples/lm_axi_example.sv`, `src/LM.sv`, `src/LM_axi_wrapper.sv`, `src/LM_lifetime_sva.svh`, `src/LM_obi_wrapper.sv`, `src/bitmanip.sv`, `src/csr.sv`, `src/mlu.sv`, `target/small/README.md`, `target/small/direct.sv`, `target/small/rtl.f`
+- Removed `src/lm_local_port.svh`
 
 </details>
 

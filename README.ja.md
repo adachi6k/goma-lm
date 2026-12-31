@@ -8,7 +8,10 @@
 
 Goma LMは、SystemVerilogで記述した5段インオーダーのRV32IMコアです。
 この配布版には[コア本体](src/LM.sv)、[AXI4-Liteラッパー](src/LM_axi_wrapper.sv)、
-Verilator用のシミュレータと [LM Small](target/small/README.md)（RV32I_Zmmul、2R1W）を収録しています。次のパッケージを導入すれば、
+Verilator用のシミュレータと [LM Small](target/small/README.md)（RV32I_Zmmul、2R1W）を収録しています。
+[Small DSP](target/small/dsp.md) は、Zba・Zicond、Zilx草案0.9のRV32添字付きロード全8種、
+P草案0.61からPACKを含む5命令を選べる構成です。
+次のパッケージを導入すれば、
 Git、サブモジュール、ネットワーク接続、FPGA開発ツールは不要です。
 
 Goma（ごま）はプロセッサファミリー名、LMはこのコアのグレード名です。
@@ -31,7 +34,7 @@ ctest --test-dir build --no-tests=error --output-on-failure -j 4
 加算、前方分岐、ストアとロードのバイト位置、`mconfigptr` CSR、LR/SC、アトミックメモリ操作を
 両方のモデルで確認します。乗算結果の転送タイミングはDirectで確認します。
 DirectとAXIで乗除算を、AXIのZmmul構成でDIV・REM系の違法命令例外を検査します。
-固定1サイクルSRAM用の `lm-small` と OBI 接続の `obi-smoke` を含む **20件** を実行します。
+固定1サイクルSRAM用の `lm-small`、`lm-small-dsp` と OBI 接続の `obi-smoke` を含む **21件** を実行します。
 [OBI と Gowin JTAG の接続ガイド](OBI.md) に合成用ファイル一覧と接続条件をまとめています。
 
 | モデル | 実行ファイル | テストベンチ |

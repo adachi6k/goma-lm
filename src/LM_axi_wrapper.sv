@@ -38,7 +38,13 @@ module LM_axi_wrapper #
       ATOMIC_BASE, ATOMIC_MASK, ATOMIC_REGION2_ENABLE, ATOMIC_REGION2_BASE, ATOMIC_REGION2_MASK,
       LSU_FORWARD_BASE, LSU_FORWARD_MASK),
   parameter bit          ENABLE_MEXT = 1,
-  parameter bit          ENABLE_ZMMUL = 0
+  parameter bit          ENABLE_ZMMUL = 0,
+  parameter bit          ENABLE_ZBA = ENABLE_BEXT,
+  parameter bit          ENABLE_ZBB = ENABLE_BEXT,
+  parameter bit          ENABLE_ZBS = ENABLE_BEXT,
+  parameter bit          ENABLE_ZILX = 0,
+  // P draft 0.61: PADD.H, PMULH.H, PSRLI.H, SATI, PACK and xsat/xcsr.
+  parameter bit          ENABLE_PEXT_SMALL_DSP = 0
 )
 (
   // AXI4-Lite Interface
@@ -94,6 +100,9 @@ module LM_axi_wrapper #
   // Instantiate the LM core
   LM #(.RESET_VECTOR(RESET_VECTOR),
        .ENABLE_BEXT(ENABLE_BEXT),
+       .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS),
+       .ENABLE_ZILX(ENABLE_ZILX),
+       .ENABLE_PEXT_SMALL_DSP(ENABLE_PEXT_SMALL_DSP),
        .ENABLE_ZICOND(ENABLE_ZICOND),
        .ENABLE_AEXT(ENABLE_AEXT),
        .ENABLE_MEXT(ENABLE_MEXT), .ENABLE_ZMMUL(ENABLE_ZMMUL),
