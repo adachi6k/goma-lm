@@ -70,7 +70,13 @@ module LM
       parameter bit          ENABLE_ZMMUL = 0,
       parameter bit          ENABLE_RAS = 1,
       parameter bit          MINIMAL_CSR = 0,
-      parameter bit          LOCAL_RAM_1CYCLE = 0)
+      parameter bit          LOCAL_RAM_1CYCLE = 0,
+      parameter bit          ENABLE_ZBA = ENABLE_BEXT,
+      // P draft 0.61: PADD.H, PMULH.H, PSRLI.H, SATI, PACK and xsat/xcsr.
+      parameter bit          ENABLE_PEXT_SMALL_DSP = 0,
+      parameter bit          ENABLE_ZILX = 0,
+      parameter bit          ENABLE_ZBB = ENABLE_BEXT,
+      parameter bit          ENABLE_ZBS = ENABLE_BEXT)
     (
      // Instruction request channel
      output logic [31:0] iaddr,    // instruction fetch byte address
@@ -171,7 +177,7 @@ module LM
     // cm_retire_valid: minstret auto-increment pulse only.
     // Sole consumer: .instret port of csr.sv (minstret += 1).
     // Not used for pipeline control, flush, stall, or GPR writeback.
-    logic                cm_retire_valid;
+    logic                cm_retire_valid, cm_commit_valid;
     logic                cm_store_commit;
 
     // Declare cross-stage inputs before generated memory instances. Gowin
@@ -1056,14 +1062,63 @@ module LM
         .rst                    (rst)
     );
 
+    // Five RV32 instructions from P draft 0.61, including PACK.
+    localparam bit HAS_PEXT_SMALL_DSP = ENABLE_PEXT_SMALL_DSP && HAS_MUL;
+    function automatic logic is_sati(input logic [31:0] word);
+        return word[6:0] == 7'h1b && word[14:12] == 4 && word[31:25] == 7'h71;
+    endfunction
+
+    function automatic logic is_sat_csr(input logic [11:0] addr);
+        return HAS_PEXT_SMALL_DSP && (addr == 12'h019 || addr == 12'h01f);
+    endfunction
+
+    function automatic logic is_p_small_dsp(input logic [31:0] word);
+        return (word[6:0] == 7'h3b && word[31:25] == 7'h40 &&
+                (word[14:12] == 0 || word[14:12] == 7)) ||
+               (word[6:0] == 7'h1b && word[14:12] == 4 && word[31:24] == 8'h81) ||
+               (word[6:0] == 7'h33 && word[14:12] == 4 && word[31:25] == 7'h04) ||
+               is_sati(word);
+    endfunction
+
     // Decode source use and the tracked WAW class before the ID skid.
     // The bits travel with their instruction through the same hold/flush boundary.
     // ID issue no longer feeds the full legality decode back into its
     // own instruction-register enable.
-    LMtop_pkg::rvdec_t decoded;
+    // Decode the same optional instructions on both sides of the ID skid. Keep
+    // the original instruction intact for traps, retirement and tracing.
+    function automatic LMtop_pkg::rvdec_t decode_optional(
+        input LMtop_pkg::rvdec_t base, input logic [31:0] word);
+        LMtop_pkg::rvdec_t d;
+        d = base;
+        if (HAS_PEXT_SMALL_DSP && is_p_small_dsp(word)) begin
+            d.ilinst = 0;
+            d.bminst = 0; // PACK with rs2=x0 also encodes Zbb ZEXT.H.
+            d.mlinst = 1;
+            d.dstv = 1;
+            d.rs2imm = word[6:0] == 7'h1b;
+            d.ifmt = d.rs2imm ? LMtop_pkg::I_type : LMtop_pkg::R_type;
+        end
+        // RV32 Zilx draft 0.9 shares the AMO major opcode, but is
+        // independent of A. Only legal forms leave the AMO candidate path.
+        // funct7 includes aq=rl=0. Byte forms exist only in scaled mode.
+        if (ENABLE_ZILX && word[6:0] == 7'h2f &&
+            (word[31:25] == 7'h48 || word[31:25] == 7'h68) &&
+            (word[14:12] == 1 || word[14:12] == 2 || word[14:12] == 5 ||
+             (word[30] && (word[14:12] == 0 || word[14:12] == 4)))) begin
+            d.amoinst = 0;
+            d.ldinst = 1;
+            d.dstv = 1;
+            d.ifmt = LMtop_pkg::R_type;
+        end
+        return d;
+    endfunction
+
+    LMtop_pkg::rvdec_t decoded, fetch_base, id_base;
+    assign decoded = decode_optional(fetch_base, id_fetch_icode);
+    assign id_rvdec = decode_optional(id_base, id_icode);
     rvdasm #(.HAS_MUL(HAS_MUL), .HAS_DIV(HAS_DIV),
              .ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) decode (
-        .rvdec(decoded),
+        .rvdec(fetch_base),
 `ifndef SYNTHESIS
         .dasm(),
 `endif
@@ -1296,7 +1351,7 @@ module LM
     logic [32*8-1:0] dasm;
 `endif
     rvdasm #(.HAS_MUL(HAS_MUL), .HAS_DIV(HAS_DIV),
-             .ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) rvdasm(.rvdec(id_rvdec),
+             .ENABLE_SMODE(ENABLE_SMODE), .ENABLE_ZICBOM(ENABLE_ZICBOM)) rvdasm(.rvdec(id_base),
 `ifndef SYNTHESIS
                   .dasm(dasm),
 `endif
@@ -1589,18 +1644,30 @@ module LM
         .din(id_rvdec.epinst & ((id_icode != 32'h10500073) || nn_wfi_traps)),
         .en(ex_control_load), .clk(clk));
 
-    // When B extension is disabled, treat bminst as illegal instruction
-    // When Zicond is disabled, treat czinst as illegal instruction
+    // rvdasm already checks legality. ORC.B and REV8 share funct7
+    // with BSET and BINV respectively, but belong to Zbb.
+    localparam bit HAS_BM = ENABLE_ZBA || ENABLE_ZBB || ENABLE_ZBS;
+    localparam bit FULL_B = ENABLE_ZBA && ENABLE_ZBB && ENABLE_ZBS;
+    logic id_bm_enabled;
+    always_comb begin
+        case (id_icode[31:25])
+            7'b0010000: id_bm_enabled = ENABLE_ZBA;
+            7'b0100100: id_bm_enabled = ENABLE_ZBS;
+            7'b0010100, 7'b0110100:
+                id_bm_enabled = id_icode[14:12] == 3'b001 ? ENABLE_ZBS : ENABLE_ZBB;
+            default: id_bm_enabled = ENABLE_ZBB;
+        endcase
+    end
     logic        id_ilinst_in;
     assign id_ilinst_in = id_rvdec.ilinst
-                        | (~ENABLE_BEXT    & id_rvdec.bminst)
+                        | (~id_bm_enabled & id_rvdec.bminst)
                         | (~ENABLE_ZICOND  & id_rvdec.czinst);
     lmdffe #(.WIDTH(1)) reg_ex_ilinst (.dout(ex_ilinst), .din(id_ilinst_in), .en(ex_control_load), .clk(clk));
 
     // Bitmanip instruction flag (gated by parameter)
     logic        ex_bminst;
     logic        id_bminst_in;
-    assign id_bminst_in = ENABLE_BEXT & id_rvdec.bminst;
+    assign id_bminst_in = id_bm_enabled & id_rvdec.bminst;
     lmdffe #(.WIDTH(1)) reg_ex_bminst (.dout(ex_bminst), .din(id_bminst_in), .en(ex_control_load), .clk(clk));
 
     // Zicond instruction flag (gated by parameter)
@@ -1699,11 +1766,12 @@ module LM
                 12'h340, 12'h341, 12'h342, 12'h343, 12'h344,
                 12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15:
                     ex_csr_unknown = 1'b0;
-                default: ex_csr_unknown = ex_csinst;
+                default: ex_csr_unknown = ex_csinst && !is_sat_csr(ex_bop[11:0]);
             endcase
         end
     end else begin : gen_full_csr_decode
         assign ex_csr_unknown = ex_csinst & ~(
+            is_sat_csr(ex_bop[11:0]) |
             (ENABLE_PMP && ((ex_bop[11:2] == 10'h0e8) || (ex_bop[11:4] == 8'h3b))) |
             (ENABLE_SMODE & ((ex_bop[11:0] == 12'h100) | // sstatus
                              (ex_bop[11:0] == 12'h104) | // sie
@@ -2229,6 +2297,7 @@ module LM
                                                input logic [11:0] write_addr);
         // mcounteren changes permission of the counter aliases, not their data.
         return (read_addr == write_addr) |
+               (is_sat_csr(read_addr) && is_sat_csr(write_addr)) |
                // The two machine cycle halves and their read-only aliases
                // share one counter. CY inhibition changes this same owner.
                // S-mode already orders every CSR through commit below.
@@ -2253,6 +2322,10 @@ module LM
          (id_rvdec.rs2 == ex_aldst))
     );
     assign id_csr_sameaddr_stall = id_rvdec.csinst & (
+        // SATI implicitly writes both aliases, even for rd=x0. Only a
+        // subsequent CSR access needs to wait. SATI can issue back-to-back.
+        (is_sat_csr(id_icode[31:20]) &&
+         ((ex_exvld && is_sati(ex_icode)) || (mm_cmvld && is_sati(mm_icode)))) |
         (ex_exvld & ex_csr_writes & csr_read_depends(id_icode[31:20], ex_bop[11:0])) |
         (mm_cmvld & mm_csinst &
          (((mm_funct3[1:0] == 2'b01) | (mm_icode[19:15] != 5'b0)) &&
@@ -2402,8 +2475,12 @@ module LM
         if (id_rvdec.rs2 == 5'b0)                         begin id_rs2data = 32'b0;        end
     end
 
+    // Zilx uses rs1 as the index, rs2 as the base. Decode before
+    // scaling so ordinary AMOs always retain their original address.
+    wire id_zilx = ENABLE_ZILX && id_rvdec.ldinst && id_icode[6:0] == 7'h2f;
+    wire [1:0] id_scale = id_zilx && id_icode[30] ? id_icode[13:12] : 2'b0;
     always_comb begin
-        id_aop = id_rs1data;
+        id_aop = id_rs1data << id_scale;
         if (id_rvdec.rs1zero) begin id_aop = 32'b0;                   end
         if (id_rvdec.rs1imm)  begin id_aop = {27'b0,id_icode[19:15]}; end
         if (id_rvdec.rs1pc)   begin id_aop = id_instpc;               end
@@ -2844,12 +2921,20 @@ module LM
     logic        cm_normal_exception;
     logic        cm_take_irq;
 
+    // Carry the clamp event independently of GPR writeback.
+    logic ex_saturate, mm_saturate, cm_saturate;
+    lmdffe #(.WIDTH(1)) reg_mm_saturate (
+        .dout(mm_saturate), .din(ex_saturate), .en(ex_idone), .clk(clk));
+    lmdffe #(.WIDTH(1)) reg_cm_saturate (
+        .dout(cm_saturate), .din(mm_saturate), .en(mm_cmvld), .clk(clk));
+
     csr #(
+        .ENABLE_PEXT_SMALL_DSP(HAS_PEXT_SMALL_DSP),
         .ENABLE_MEXT(ENABLE_MEXT),
         .MINIMAL_CSR(MINIMAL_CSR),
         .INTERNAL_IRQ_CAUSE(ENABLE_SMODE),
         .ENABLE_AEXT(ENABLE_AEXT),
-        .ENABLE_BEXT(ENABLE_BEXT),
+        .ENABLE_BEXT(FULL_B),
         .ENABLE_UMODE(ENABLE_UMODE),
         .ENABLE_SMODE(ENABLE_SMODE),
         .ENABLE_PMP(ENABLE_PMP),
@@ -2903,6 +2988,7 @@ module LM
          .cm_srcop              (cm_aop[31:0]),
          .cm_pmp_old_data       (wb_csdata),
          // Inputs
+         .cm_saturate           (cm_saturate && cm_commit_valid),
          .instret               (cm_retire_valid),
          .clk                   (clk),
          .rst                   (rst),
@@ -2932,8 +3018,8 @@ module LM
     logic [31:0] ex_aldata_bm;    // legacy B/base selection
     logic [31:0] ex_bm_result, ex_cz_result;
     wire ex_select_cz = ENABLE_ZICOND && ex_czinst;
-    wire ex_select_bm = ENABLE_BEXT && ex_bminst && !ex_select_cz;
-    wire ex_select_base = !ex_select_cz && !(ENABLE_BEXT && ex_bminst);
+    wire ex_select_bm = HAS_BM && ex_bminst && !ex_select_cz;
+    wire ex_select_base = !ex_select_cz && !(HAS_BM && ex_bminst);
     logic [31:0] ex_result_adder;
 
 
@@ -2951,11 +3037,12 @@ module LM
          .ex_subsra                     (ex_subsra));
 
     // Bitmanip (Zba/Zbb/Zbs) — same latency as ALU.
-    localparam bit CPOP_MM = ENABLE_BEXT && !ENABLE_PRECISE_MEMORY && !ENABLE_SMODE;
+    localparam bit CPOP_MM = ENABLE_ZBB && !ENABLE_PRECISE_MEMORY && !ENABLE_SMODE;
     assign ex_cpop = CPOP_MM && ex_bminst && ex_funct12 == 12'h602 &&
                    ex_funct3 == 3'b001 && !ex_icode[5];
-    if (ENABLE_BEXT) begin : gen_bitmanip
-        bitmanip #(.CHUNKED_COMPARE(1'b1),
+    if (HAS_BM) begin : gen_bitmanip
+        bitmanip #(.ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB),
+                   .ENABLE_ZBS(ENABLE_ZBS), .CHUNKED_COMPARE(1'b1),
                    .COMPACT_DATAPATH(1'b1),
                    .OMIT_COMPACT_CPOP(CPOP_MM),
                    .QUALIFIED_RESULT(1'b1),
@@ -2999,7 +3086,19 @@ module LM
     assign ex_mlinstvld = ex_exvld & ex_mlinst & ~cm_flushpipe & ~mm_flushpending;
 
     if (HAS_MUL) begin : gen_mul
-        mlu mlu
+        wire ex_p_op = HAS_PEXT_SMALL_DSP && ex_mlinst && is_p_small_dsp(ex_icode);
+        logic [2:0] mul_op;
+        always_comb begin
+            mul_op = ex_funct3;
+            if (ex_p_op) begin
+                case (ex_icode[6:0])
+                    7'h3b: mul_op = ex_funct3[0] ? 3'd1 : 3'd0; // PMULH.H / PADD.H
+                    7'h1b: mul_op = ex_icode[30] ? 3'd4 : 3'd2; // SATI / PSRLI.H
+                    default: mul_op = 3'd3; // PACK
+                endcase
+            end
+        end
+        mlu #(.ENABLE_XDSP(HAS_PEXT_SMALL_DSP)) mlu
             (
              // Outputs
              .eb_mldone    (eb_mldone),
@@ -3012,14 +3111,18 @@ module LM
              .ec_mldata    (ec_mldata[31:0]),
              // Inputs
              .ea_mlinstvld (ex_mlinstvld),
+             .ea_dsp_valid (ex_p_op),
+             .ea_saturate  (ex_saturate),
+             .ea_dsp_imm   (ex_icode[24:20]),
              .ea_mldst     (ex_aldst[4:0]),
              .ea_aop       (ex_aop[31:0]),
              .ea_bop       (ex_bop[31:0]),
-             .ea_funct3    (ex_funct3[2:0]),
+             .ea_funct3    (mul_op),
              .cm_flushpipe (cm_flushpipe),
              .clk          (clk),
              .rst          (rst));
     end else begin : gen_no_mul
+        assign ex_saturate = 0;
         assign {eb_mldone, eb_mlvld, eb_mldst, eb_mldata, eb_hisel,
                 ec_mldone, ec_mldst, ec_mldata} = '0;
     end
@@ -3362,9 +3465,10 @@ module LM
     assign ex_lsinstvld = ex_idone & (ex_ldinst || ex_stinst) & ~ex_pma_data_fault;
     assign ex_ldissuevld = !ENABLE_PRECISE_MEMORY & ex_exvld & ex_ldinst & ~cm_flushpipe &
                            ~mm_flushpending & ~ex_dvwb_stall & ~ex_pma_data_fault & ~ex_pma_wait;
-    // LD/ST always use rs1 plus the decoded I/S immediate. Keep the address
-    // adder independent of the general rs2/PC/immediate operand muxes: its
-    // value is unowned for other instruction classes. AMOs use ex_aop.
+    // In the separately registered address path only rs1 is delayed.
+    // Use the same scale on that forwarded operand as on the EX path.
+    wire [31:0] id_ls_left = id_lsbase << id_scale;
+    wire [31:0] id_ls_offset = id_zilx ? id_rs2data : id_imm;
     wire [31:0] id_lsaddr_sum;
     // The legacy LSU uses the same dispatch operands as the EX ALU.
     // Reuse that path in M/U to meet the 25K clock without another cycle.
@@ -3372,7 +3476,7 @@ module LM
         assign id_lsaddr_sum = id_aop + id_bop;
     end else begin : gen_memory_address
         lm_address_adder #(.CARRY_SELECT(!ENABLE_SMODE)) add_memory_address
-            (.a(id_lsbase), .b(id_imm), .sum(id_lsaddr_sum));
+            (.a(id_ls_left), .b(id_ls_offset), .sum(id_lsaddr_sum));
     end
     if (EX_LDST_ADDRESS && !ENABLE_SMODE && !ENABLE_PRECISE_MEMORY) begin : gen_ex_lsaddr
         // Select forwarded operands before the edge, then add the latched
@@ -4684,9 +4788,9 @@ module LM
     // Single-step DOES retire the instruction — it has completed normally.
     // debug_mode is excluded — per RISC-V Debug Spec §4.8.2, instructions executed
     // inside Debug Mode must not increment minstret.
-    assign cm_retire_valid = cm_cmvld & ~cm_exception & ~cm_take_irq &
-                             ~cm_take_debug & ~cm_ebreak_debug & ~cm_ebreak_in_debug &
-                             ~debug_mode;
+    assign cm_commit_valid = cm_cmvld & ~cm_exception & ~cm_take_irq &
+                             ~cm_take_debug & ~cm_ebreak_debug & ~cm_ebreak_in_debug;
+    assign cm_retire_valid = cm_commit_valid & ~debug_mode;
 
     // Debug-mode stores still update memory/debug scratch state; debug_mode is
     // excluded only from minstret accounting, not from store commit.
@@ -4756,7 +4860,7 @@ module LM
             nn_precise_older_done && id_rs1_registered === id_rs1data && id_aop === id_rs1data);
     ldst_address_operands: assert property (@(posedge clk) disable iff (rst)
         id_dpvld && (id_rvdec.ldinst || id_rvdec.stinst) |->
-            (id_lsbase + id_imm) === (id_aop + id_bop));
+            (id_ls_left + id_ls_offset) === (id_aop + id_bop));
     ldst_address_owner: assert property (@(posedge clk) disable iff (rst)
         ex_exvld && (ex_ldinst || ex_stinst) |-> ex_lsaddr === (ex_aop + ex_bop));
     wb_ex_boundary_factor_equivalent: assert property (@(posedge clk) disable iff (rst)

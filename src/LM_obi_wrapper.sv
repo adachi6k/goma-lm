@@ -49,9 +49,11 @@
 // Parameters
 // ──────────
 //   RESET_VECTOR     Reset / boot PC.
-//   ENABLE_BEXT      1 = enable Zba/Zbb/Zbs B-extension; 0 = disable.
+//   ENABLE_BEXT      Default for ENABLE_ZBA, ENABLE_ZBB and ENABLE_ZBS.
 //   ENABLE_BTB       1 = enable the branch target buffer; 0 = static
 //                    backward-branch prediction only.
+//   ENABLE_ZILX      RV32 indexed loads from Zilx draft 0.9 (default off).
+//   ENABLE_PEXT_SMALL_DSP  Five P draft 0.61 instructions and xsat/xcsr (default off).
 //   ENABLE_ZICOND    1 = enable Zicond extension (czero.eqz/czero.nez); 0 = disable.
 //   ENABLE_DEBUG     1 = instantiate riscv-dbg (dm_top + dmi_jtag);
 //                    0 = replace it with an idle stub while keeping the
@@ -112,7 +114,13 @@ module LM_obi_wrapper
           SRAM_BASE, SRAM_MASK),
       parameter lm_region_pkg::region_map_t DCACHE_REGIONS = REGIONS,
       parameter bit ENABLE_MEXT = 1,
-      parameter bit ENABLE_ZMMUL = 0
+      parameter bit ENABLE_ZMMUL = 0,
+      parameter bit          ENABLE_ZBA = ENABLE_BEXT,
+      parameter bit          ENABLE_ZBB = ENABLE_BEXT,
+      parameter bit          ENABLE_ZBS = ENABLE_BEXT,
+      parameter bit          ENABLE_ZILX = 0,
+      // P draft 0.61: PADD.H, PMULH.H, PSRLI.H, SATI, PACK and xsat/xcsr.
+      parameter bit          ENABLE_PEXT_SMALL_DSP = 0
      )
     (
      // Merged OBI master port (output to main memory / MMIO — xbar slave 0)
@@ -229,6 +237,9 @@ module LM_obi_wrapper
     // -------------------------------------------------------------------------
     LM #(.RESET_VECTOR(RESET_VECTOR),
          .ENABLE_BEXT(ENABLE_BEXT),
+         .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS),
+         .ENABLE_ZILX(ENABLE_ZILX),
+         .ENABLE_PEXT_SMALL_DSP(ENABLE_PEXT_SMALL_DSP),
          .ENABLE_BTB(ENABLE_BTB),
          .BTB_ENTRIES(BTB_ENTRIES),
          .BTB_TAG_W(BTB_TAG_W),

@@ -10,7 +10,10 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
                   parameter bit COMPACT_DATAPATH = 1'b0,
                   parameter bit OMIT_COMPACT_CPOP = 1'b0,
                   parameter bit QUALIFIED_RESULT = 1'b0,
-                  parameter bit COFACTORED_MINMAX = 1'b0)
+                  parameter bit COFACTORED_MINMAX = 1'b0,
+                  parameter bit ENABLE_ZBA = 1'b1,
+                  parameter bit ENABLE_ZBB = 1'b1,
+                  parameter bit ENABLE_ZBS = 1'b1)
     (
      output logic [31:0] ex_bmdata,
      input logic [31:0]  ex_aop,
@@ -31,12 +34,10 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
     // ----------------------------------------------------------------
     // Zba: address generation
     // ----------------------------------------------------------------
-    logic [31:0] bm_sh1add, bm_sh2add, bm_sh3add;
-    /* verilator lint_off WIDTH */
-    assign bm_sh1add = (ex_aop << 1) + ex_bop;
-    assign bm_sh2add = (ex_aop << 2) + ex_bop;
-    assign bm_sh3add = (ex_aop << 3) + ex_bop;
-    /* verilator lint_on WIDTH */
+    logic [31:0] nn_shifted_addend, nn_shadd;
+    assign nn_shifted_addend = ex_funct3 == 3'b010 ? (ex_aop << 1) :
+        ex_funct3 == 3'b100 ? (ex_aop << 2) : (ex_aop << 3);
+    assign nn_shadd = nn_shifted_addend + ex_bop;
 
     // ----------------------------------------------------------------
     // Zbb: bitwise with complement
@@ -151,7 +152,7 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
         // The instruction fields are available independently of operand data.
         // Share mutually exclusive arithmetic/rotate operations and combine
         // their selected results in parallel. No valid/latency contract changes.
-        logic [31:0] nn_shifted_addend, nn_shadd, nn_rotate;
+        logic [31:0] nn_rotate;
         logic [4:0] nn_rotate_amount;
         logic [63:0] nn_rotate_pair;
         logic nn_minmax_lt, nn_minmax_a;
@@ -160,15 +161,12 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
         (* syn_keep = 1 *) logic [3:0][3:0] nn_pop8;
         (* syn_keep = 1 *) logic [1:0][4:0] nn_pop16;
         logic [5:0] nn_pop32;
-        assign nn_shifted_addend = ex_funct3 == 3'b010 ? (ex_aop << 1) :
-            ex_funct3 == 3'b100 ? (ex_aop << 2) : (ex_aop << 3);
-        assign nn_shadd = nn_shifted_addend + ex_bop;
         assign nn_rotate_amount = ex_funct3 == 3'b001 ? (5'd0 - shamt) : shamt;
         assign nn_rotate_pair = {ex_aop, ex_aop} >> nn_rotate_amount;
         assign nn_rotate = nn_rotate_pair[31:0];
         assign nn_minmax_lt = ex_funct3[0] ? bm_unsigned_lt : bm_signed_lt;
         assign nn_minmax_a = nn_minmax_lt ^ ex_funct3[1];
-        (* syn_keep = 1 *) wire nn_minmax_class = nn_result_gate &&
+        (* syn_keep = 1 *) wire nn_minmax_class = ENABLE_ZBB && nn_result_gate &&
             ex_funct7 == 7'b0000101 && ex_funct3[2];
         if (COFACTORED_MINMAX) begin : gen_minmax_select
             // Signedness, min/max direction and class are known before the
@@ -204,43 +202,43 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
         end
         assign nn_pop32 = {1'b0, nn_pop16[0]} + {1'b0, nn_pop16[1]};
         logic nn_select_0;
-        assign nn_select_0 = nn_result_gate && (ex_funct7 == 7'b0010000 && (ex_funct3 == 3'b010 || ex_funct3 == 3'b100 || ex_funct3 == 3'b110));
+        assign nn_select_0 = ENABLE_ZBA && nn_result_gate && (ex_funct7 == 7'b0010000 && (ex_funct3 == 3'b010 || ex_funct3 == 3'b100 || ex_funct3 == 3'b110));
         logic nn_select_1;
-        assign nn_select_1 = nn_result_gate && (ex_funct7 == 7'b0100000 && ex_funct3 == 3'b111);
+        assign nn_select_1 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0100000 && ex_funct3 == 3'b111);
         logic nn_select_2;
-        assign nn_select_2 = nn_result_gate && (ex_funct7 == 7'b0100000 && ex_funct3 == 3'b110);
+        assign nn_select_2 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0100000 && ex_funct3 == 3'b110);
         logic nn_select_3;
-        assign nn_select_3 = nn_result_gate && (ex_funct7 == 7'b0100000 && ex_funct3 == 3'b100);
+        assign nn_select_3 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0100000 && ex_funct3 == 3'b100);
         logic nn_select_4;
         assign nn_select_4 = nn_take_minmax_a;
         logic nn_select_5;
         assign nn_select_5 = nn_take_minmax_b;
         logic nn_select_6;
-        assign nn_select_6 = nn_result_gate && (ex_funct7 == 7'b0110000 && ((ex_funct3 == 3'b001 && ex_opbit5) || ex_funct3 == 3'b101));
+        assign nn_select_6 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0110000 && ((ex_funct3 == 3'b001 && ex_opbit5) || ex_funct3 == 3'b101));
         logic nn_select_7;
-        assign nn_select_7 = nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd0);
+        assign nn_select_7 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd0);
         logic nn_select_8;
-        assign nn_select_8 = nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd1);
+        assign nn_select_8 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd1);
         logic nn_select_9;
-        assign nn_select_9 = !OMIT_COMPACT_CPOP && nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd2);
+        assign nn_select_9 = ENABLE_ZBB && !OMIT_COMPACT_CPOP && nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd2);
         logic nn_select_10;
-        assign nn_select_10 = nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd4);
+        assign nn_select_10 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd4);
         logic nn_select_11;
-        assign nn_select_11 = nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd5);
+        assign nn_select_11 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0110000 && ex_funct3 == 3'b001 && !ex_opbit5 && ex_rs2idx == 5'd5);
         logic nn_select_12;
-        assign nn_select_12 = nn_result_gate && (ex_funct7 == 7'b0000100 && ex_funct3 == 3'b100);
+        assign nn_select_12 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0000100 && ex_funct3 == 3'b100);
         logic nn_select_13;
-        assign nn_select_13 = nn_result_gate && (ex_funct7 == 7'b0010100 && ex_funct3 == 3'b001);
+        assign nn_select_13 = ENABLE_ZBS && nn_result_gate && (ex_funct7 == 7'b0010100 && ex_funct3 == 3'b001);
         logic nn_select_14;
-        assign nn_select_14 = nn_result_gate && (ex_funct7 == 7'b0010100 && ex_funct3 == 3'b101);
+        assign nn_select_14 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0010100 && ex_funct3 == 3'b101);
         logic nn_select_15;
-        assign nn_select_15 = nn_result_gate && (ex_funct7 == 7'b0100100 && ex_funct3 == 3'b001);
+        assign nn_select_15 = ENABLE_ZBS && nn_result_gate && (ex_funct7 == 7'b0100100 && ex_funct3 == 3'b001);
         logic nn_select_16;
-        assign nn_select_16 = nn_result_gate && (ex_funct7 == 7'b0100100 && ex_funct3 == 3'b101);
+        assign nn_select_16 = ENABLE_ZBS && nn_result_gate && (ex_funct7 == 7'b0100100 && ex_funct3 == 3'b101);
         logic nn_select_17;
-        assign nn_select_17 = nn_result_gate && (ex_funct7 == 7'b0110100 && ex_funct3 == 3'b001);
+        assign nn_select_17 = ENABLE_ZBS && nn_result_gate && (ex_funct7 == 7'b0110100 && ex_funct3 == 3'b001);
         logic nn_select_18;
-        assign nn_select_18 = nn_result_gate && (ex_funct7 == 7'b0110100 && ex_funct3 == 3'b101);
+        assign nn_select_18 = ENABLE_ZBB && nn_result_gate && (ex_funct7 == 7'b0110100 && ex_funct3 == 3'b101);
         assign ex_bmdata =
             ({32{nn_select_0}} & nn_shadd) |
             ({32{nn_select_1}} & bm_andn) |
@@ -268,18 +266,16 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
             nn_legacy_result = 32'b0;
             case (ex_funct7)
                 // Zba: sh1add / sh2add / sh3add
-                7'b0010000: begin
+                7'b0010000: if (ENABLE_ZBA) begin
                     case (ex_funct3)
-                        3'b010:  nn_legacy_result = bm_sh1add;
-                        3'b100:  nn_legacy_result = bm_sh2add;
-                        3'b110:  nn_legacy_result = bm_sh3add;
+                        3'b010, 3'b100, 3'b110: nn_legacy_result = nn_shadd;
                         default: nn_legacy_result = 32'b0;
                     endcase
                 end
 
                 // Zbb: andn / orn / xnor  (funct7 same as SUB/SRA, but
                 //       funct3 values are distinct from SUB=000 / SRA=101)
-                7'b0100000: begin
+                7'b0100000: if (ENABLE_ZBB) begin
                     case (ex_funct3)
                         3'b111:  nn_legacy_result = bm_andn;
                         3'b110:  nn_legacy_result = bm_orn;
@@ -289,7 +285,7 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
                 end
 
                 // Zbb: min / minu / max / maxu
-                7'b0000101: begin
+                7'b0000101: if (ENABLE_ZBB) begin
                     case (ex_funct3)
                         3'b100:  nn_legacy_result = bm_min;
                         3'b101:  nn_legacy_result = bm_minu;
@@ -300,7 +296,7 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
                 end
 
                 // Zbb: rol / ror / rori / clz / ctz / cpop / sext.b / sext.h
-                7'b0110000: begin
+                7'b0110000: if (ENABLE_ZBB) begin
                     case (ex_funct3)
                         3'b001: begin
                             // R-type (opbit5=1) → rol
@@ -313,7 +309,7 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
                 end
 
                 // Zbb: zext.h  (R-type, rs2=00000)
-                7'b0000100: begin
+                7'b0000100: if (ENABLE_ZBB) begin
                     if (ex_funct3 == 3'b100)
                         nn_legacy_result = bm_zexth;
                 end
@@ -321,14 +317,14 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
                 // Zbs: bset / bseti  +  Zbb: orc.b (I-type, rs2idx=00111, funct3=101)
                 7'b0010100: begin
                     case (ex_funct3)
-                        3'b001:  nn_legacy_result = bm_bset;
-                        3'b101:  nn_legacy_result = bm_orcb;  // orc.b (I-type only)
+                        3'b001:  if (ENABLE_ZBS) nn_legacy_result = bm_bset;
+                        3'b101:  if (ENABLE_ZBB) nn_legacy_result = bm_orcb;  // orc.b (I-type only)
                         default: nn_legacy_result = 32'b0;
                     endcase
                 end
 
                 // Zbs: bclr / bclri / bext / bexti
-                7'b0100100: begin
+                7'b0100100: if (ENABLE_ZBS) begin
                     case (ex_funct3)
                         3'b001:  nn_legacy_result = bm_bclr;
                         3'b101:  nn_legacy_result = bm_bext;
@@ -339,8 +335,8 @@ module bitmanip #(parameter bit CHUNKED_COMPARE = 1'b0,
                 // Zbs: binv / binvi  +  Zbb: rev8 (I-type, rs2idx=11000, funct3=101)
                 7'b0110100: begin
                     case (ex_funct3)
-                        3'b001:  nn_legacy_result = bm_binv;
-                        3'b101:  nn_legacy_result = bm_rev8;  // rev8 (I-type only)
+                        3'b001:  if (ENABLE_ZBS) nn_legacy_result = bm_binv;
+                        3'b101:  if (ENABLE_ZBB) nn_legacy_result = bm_rev8;  // rev8 (I-type only)
                         default: nn_legacy_result = 32'b0;
                     endcase
                 end

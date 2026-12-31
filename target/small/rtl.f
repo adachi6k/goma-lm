@@ -19,3 +19,4 @@ lsu_area.sv
 ../../src/rvt.sv
 ../../src/LM.sv
 direct.sv
+dsp.sv

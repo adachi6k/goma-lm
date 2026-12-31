@@ -111,6 +111,9 @@ set_tests_properties(relocated-smoke PROPERTIES TIMEOUT 120)
 
 add_test(NAME lm-small COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/target/small/test.sh"
   "${RISCV_GCC}" "${RISCV_OBJCOPY}" "${CMAKE_CURRENT_BINARY_DIR}/small")
+add_test(NAME lm-small-dsp COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/target/small/test_dsp.sh"
+  "${RISCV_GCC}" "${RISCV_OBJCOPY}" "${CMAKE_CURRENT_BINARY_DIR}/small-dsp")
+set_tests_properties(lm-small-dsp PROPERTIES TIMEOUT 1200 PROCESSORS 4)
 set_tests_properties(lm-small PROPERTIES TIMEOUT 600 PROCESSORS 4)
 
 include(obi.cmake)

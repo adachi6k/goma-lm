@@ -15,7 +15,9 @@ module csr
       parameter bit INTERNAL_IRQ_CAUSE = 1'b0,
       parameter bit EXTERNAL_TIME = 1'b0,
       parameter bit ENABLE_MEXT = 1,
-      parameter bit MINIMAL_CSR = 0)
+      parameter bit MINIMAL_CSR = 0,
+      // P draft 0.61: PADD.H, PMULH.H, PSRLI.H, SATI, PACK and xsat/xcsr.
+      parameter bit ENABLE_PEXT_SMALL_DSP = 0)
     (
      // CSR read/write interface
      output logic [31:0] csr_mtvec_out,   // mtvec register value (trap vector)
@@ -58,6 +60,7 @@ module csr
      input logic [31:0]  cm_pmp_old_data, // owned EX read, required when PMP is enabled
 
      // Write port (CM-stage timing — writes only at commit)
+     input logic         cm_saturate,     // retired P instruction reported saturation
      input logic         cm_csinstvld,    // CSR write valid at commit
      input logic [11:0]  cm_csraddr,      // CSR address for write (12-bit)
      input logic [2:0]   cm_funct3,       // funct3: W(01)/S(10)/C(11)
@@ -113,6 +116,26 @@ module csr
     // Keep the legacy write decode unchanged when S-mode is disabled.
     wire cm_csr_write_enable = PREQUALIFIED_CSR_WRITE ? cm_csinstvld :
         cm_csinstvld && (!ENABLE_SMODE || !(cm_excp_vld || cm_mret || cm_sret));
+
+    // P draft 0.61. Both CSR views share one sticky bit in both CSR
+    // profiles. A retired saturating instruction and a CSR write cannot
+    // share the single commit slot. A non-saturating result has no effect.
+    logic csr_xsat;
+    if (ENABLE_PEXT_SMALL_DSP) begin : gen_xsat
+        wire cm_xsat_write = cm_csr_write_enable &&
+            (cm_csraddr == 12'h019 || cm_csraddr == 12'h01f);
+        always_ff @(posedge clk) begin
+            if (rst)
+                csr_xsat <= 1'b0;
+            else if (cm_saturate)
+                csr_xsat <= 1'b1;
+            else if (cm_xsat_write)
+                csr_xsat <= (csr_xsat & cm_csr_upmask[0]) |
+                            (cm_csr_setclr[0] & ~cm_csr_upmask[0]);
+        end
+    end else begin : gen_no_xsat
+        assign csr_xsat = 1'b0;
+    end
 
     logic [31:0] ex_pmp_rdata;
     generate
@@ -796,6 +819,7 @@ module csr
     // CSR Read Selector (EX-stage timing)
     always_comb begin
         casez (ex_csraddr[11:0])
+            12'h019, 12'h01f: csrrdata = {31'b0, csr_xsat};
             12'h100: csrrdata = ENABLE_SMODE ? (csr_mstatus & 32'h000c0122) : 32'b0;
             12'h104: csrrdata = ENABLE_SMODE ? (csr_mie & csr_mideleg) : 32'b0;
             12'h105: csrrdata = csr_stvec;

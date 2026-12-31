@@ -10,6 +10,8 @@
 | [LM](src/LM.sv) | [lm_core.f](filelists/lm_core.f) | Independent instruction and data ports / 命令・データ独立ポート |
 | [LM_obi_wrapper](src/LM_obi_wrapper.sv) | [lm_obi_debug.f](filelists/lm_obi_debug.f) | [OBI with optional debug](OBI.md) / デバッグ機能を選択可能 |
 | [Small core](target/small/direct.sv) | [rtl.f](target/small/rtl.f) | [Fixed one-cycle SRAM](target/small/README.md) / 固定1サイクル |
+| [Small DSP core_dsp](target/small/dsp.md) | [rtl.f](target/small/rtl.f) | Shared SRAM / 固定1サイクル、独自命令あり |
+| [Small core_dual](target/small/ports.md) | [rtl.f](target/small/rtl.f) | Separate instruction/data SRAM ports / 命令・データ独立、DSP選択可 |
 
 Use one complete list. Each includes the common core and the synthesis decoder.
 Keep `src` on the include path. The simulation decoder `rvdasm.sv` defines the
@@ -38,6 +40,36 @@ The Small list resolves paths from `target/small`.
 `tb/obi.vlt` は対象の PULP ファイルだけに適用する Verilator 用の設定です。
 OBI の合成時は上記2つのインクルードパスを指定します。Small の一覧は
 `target/small` からの相対パスです。
+
+### B instruction subsets / B 拡張の個別選択
+
+On `LM`, `LM_axi_wrapper` and `LM_obi_wrapper`, `ENABLE_BEXT` supplies the
+default for each of `ENABLE_ZBA`, `ENABLE_ZBB` and `ENABLE_ZBS`. An explicit
+setting overrides its own default. For Zba alone use
+`#(.ENABLE_BEXT(0), .ENABLE_ZBA(1))`. With the default `ENABLE_BEXT=1`,
+setting just `ENABLE_ZBS=0` keeps Zba and Zbb. Only the full combination sets
+misa.B. See [Small DSP](target/small/dsp.md) for the Small presets.
+
+従来の `ENABLE_BEXT` が3機能それぞれの既定値を決めます。
+個別に指定した機能はその値を優先し、3機能すべてが有効な場合のみ
+misa.B が立ちます。固定構成の `core` は従来どおりです。
+
+### Indexed loads / 添字付きロード
+
+`ENABLE_ZILX` selects the [RV32 Zilx draft 0.9 instructions](target/small/dsp.md).
+The default is off on LM, AXI and OBI, and on for the Small DSP preset.
+Zilx は批准前の仕様です。A拡張と独立して選択できます。
+
+### Selected P instructions / P拡張の部分実装
+
+`ENABLE_PEXT_SMALL_DSP` selects [five P draft 0.61 instructions](target/small/dsp.md)
+(PADD.H, PMULH.H, PSRLI.H, SATI and PACK) and the xsat/xcsr flag.
+LM, AXI and OBI default to off. Small DSP defaults to on.
+Enable M or Zmmul for the shared multiplier. The switch leaves Zba, Zicond,
+Zilx and the memory interface unchanged.
+
+P草案0.61からPACKを含む5命令を選択実装しています。LM本体とAXI・OBIでは
+既定で無効、Small DSPでは有効です。MまたはZmmulの乗算器を共用します。
 
 ## First boot / 起動とメモリ配置
 
@@ -152,7 +184,7 @@ conformance, a working operating system or timing closure.
 
 | Feature / 機能 | Included / 収録 | Tested here and limits / 検証内容と制限 |
 | --- | --- | --- |
-| ISA | RV32I, M or Zmmul, A, Zba/Zbb/Zbs, Zicond | Direct and AXI run selected integer, CSR, M and LR/SC・AMO tests. AXI Zmmul and Small check DIV/REM traps. No dedicated B or Zicond suite. / 整数・CSR・乗除算・アトミックの抜粋と除算禁止例外を確認。B・Zicond の専用試験は対象外。 |
+| ISA | RV32I, M or Zmmul, A, Zba/Zbb/Zbs, Zicond | Direct and AXI run selected integer, CSR, M and LR/SC・AMO tests. AXI Zmmul and Small check DIV/REM traps. Small tests all eight B subset selections and Zicond on/off. / 整数・CSR・乗除算・アトミックの抜粋と除算禁止例外を確認。Small で B の全8構成と Zicond の有効・無効を確認。 |
 | Privilege / 特権 | M, optional U and S | Direct and AXI run in M. OBI enables M/U with PMA and precise memory. No S-mode boot or U-mode compliance test. / OBI は M/U 構成。S 起動と U 適合試験は対象外。 |
 | Translation and caches / 変換・キャッシュ | [Sv32](src/lm_sv32_mmu.sv), PMP, [I](src/lm_icache.sv) and [D](src/lm_dcache.sv) caches, Zicbom | Bare, caches off. No page walks, protection matrix or cache maintenance checks. / 変換・キャッシュ無効。ページテーブル探索、保護設定の網羅、キャッシュ管理は未検証。 |
 | Debug / デバッグ | [OBI and Gowin JTAG](OBI.md) | [OBI smoke](tb/tb_obi_smoke.sv) checks SRAM, MMIO, reset and SBA. Invalid abstract register numbers can alias GPRs. Use defined register numbers only. / 未定義番号が汎用レジスタを指す場合があるため、定義済み番号に限定。 |
