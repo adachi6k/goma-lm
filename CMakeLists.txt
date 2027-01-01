@@ -116,4 +116,8 @@ add_test(NAME lm-small-dsp COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/target/smal
 set_tests_properties(lm-small-dsp PROPERTIES TIMEOUT 1200 PROCESSORS 4)
 set_tests_properties(lm-small PROPERTIES TIMEOUT 600 PROCESSORS 4)
 
+add_test(NAME lm-elf-isa
+  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_lm_isa.py"
+    "${RISCV_GCC}" "${RISCV_OBJCOPY}")
+
 include(obi.cmake)

@@ -19,6 +19,8 @@ Goma is the processor family and LM is the grade. The RTL module is named `LM`.
 
 See [AXI4-Lite and native core integration](INTEGRATION.md) for wiring, synthesis lists and test coverage.
 
+[ELF instruction requirements](ELF.md)
+
 ## Build and test on Ubuntu 24.04
 
 ```sh
