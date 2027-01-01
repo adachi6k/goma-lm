@@ -6,21 +6,19 @@ This file tracks notable changes to Goma LM. The format follows
 ## [Unreleased]
 
 <!-- goma-sync:start -->
+<!-- goma-sync:end -->
+
+## [0.2.1] - 2027-01-01
 
 ### Added
 
-- Documented supplemental ISA requirements for RV32 firmware using draft instructions.
-- Check GNU ELF attributes and LM instruction requirements against Small and Small DSP.
+- The optional [LM ISA note](https://github.com/adachi6k/goma-lm/blob/v0.2.1/ELF.md) records RV32 instruction requirements that compiler attributes can omit. The [assembly example](https://github.com/adachi6k/goma-lm/blob/v0.2.1/examples/lm_isa_note.S) declares Zicond and individual instructions from Zilx draft 0.9 and P draft 0.61.
+- The [Python checker](https://github.com/adachi6k/goma-lm/blob/v0.2.1/scripts/lm_isa.py) compares the combined ELF attributes and note against Small or Small DSP. Use `--require` to detect missing declarations for a known application.
+- The `lm-elf-isa` test checks GNU ELF files, rejects unsupported versions and malformed notes, and verifies that adding the note preserves the flat binary and its CRC32.
 
-<details>
-<summary>Changed files</summary>
+**Compatibility.** CPU RTL, interfaces and the RAM image format are unchanged from v0.2.0. Firmware whose standard attributes describe all required instructions can omit the note. The checker supports static little-endian RV32 ILP32 executables with GNU file attributes. It checks declared instruction requirements only.
 
-- Added `ELF.md`, `examples/lm_isa_note.S`, `scripts/lm_isa.py`, `scripts/test_lm_isa.py`
-- Changed `CMakeLists.txt`, `README.ja.md`, `README.md`
-
-</details>
-
-<!-- goma-sync:end -->
+**Verification.** All 22 standalone tests passed on Ubuntu 24.04, including `lm-elf-isa`. Synthesis-mode lint passed for Small, the native core, AXI4-Lite and OBI with debug.
 
 ## [0.2.0] - 2027-01-01
 
@@ -79,7 +77,8 @@ See the [integration guide](https://github.com/adachi6k/goma-lm/blob/v0.1.1/INTE
 - LM Small checks for byte and halfword stores on every aligned lane, preservation of neighboring bytes and full-word result writes.
 - Links to version tags and this changelog in the English and Japanese guides.
 
-[Unreleased]: https://github.com/adachi6k/goma-lm/compare/v0.2.0...main
+[Unreleased]: https://github.com/adachi6k/goma-lm/compare/v0.2.1...main
+[0.2.1]: https://github.com/adachi6k/goma-lm/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/adachi6k/goma-lm/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/adachi6k/goma-lm/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/adachi6k/goma-lm/tree/v0.1.0
