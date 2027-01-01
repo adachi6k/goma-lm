@@ -6,6 +6,20 @@ This file tracks notable changes to Goma LM. The format follows
 ## [Unreleased]
 
 <!-- goma-sync:start -->
+
+### Added
+
+- Documented supplemental ISA requirements for RV32 firmware using draft instructions.
+- Check GNU ELF attributes and LM instruction requirements against Small and Small DSP.
+
+<details>
+<summary>Changed files</summary>
+
+- Added `ELF.md`, `examples/lm_isa_note.S`, `scripts/lm_isa.py`, `scripts/test_lm_isa.py`
+- Changed `CMakeLists.txt`, `README.ja.md`, `README.md`
+
+</details>
+
 <!-- goma-sync:end -->
 
 ## [0.2.0] - 2027-01-01
