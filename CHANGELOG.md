@@ -6,23 +6,19 @@ This file tracks notable changes to Goma LM. The format follows
 ## [Unreleased]
 
 <!-- goma-sync:start -->
+<!-- goma-sync:end -->
+
+## [0.2.2] - 2027-01-02
 
 ### Fixed
 
-- The IFU no longer reports a false assertion failure when a flush discards a stalled instruction and deasserts on the same clock edge.
-- Connected clocks and resets explicitly so the Small and Small DSP testbenches compile on simulators that require matching types for implicit port connections.
-- Connected clocks and resets explicitly in the OBI smoke test for compatibility with strict SystemVerilog simulators.
-- The OBI smoke test now requires a successful simulator exit and the MMIO success message, and rejects reported assertion failures and simulator errors.
+- The instruction fetch unit (IFU) no longer reports a false assertion failure when a flush discards a stalled instruction and deasserts on the same clock edge. The assertion still checks that a stalled instruction remains stable until it is accepted or flushed.
+- The Small, Small DSP, dual-port and OBI testbenches now connect clocks and resets explicitly. This fixes compilation on simulators that require matching types for implicit port connections.
+- The `obi-smoke` test now requires both a zero simulator exit status and the MMIO success message. CTest also fails the test if the simulator reports an assertion failure or a simulator error, even when the success message appears.
 
-<details>
-<summary>Changed files</summary>
+**Compatibility.** Synthesized logic, CPU interfaces and firmware requirements are unchanged from v0.2.1.
 
-- Added `scripts/run_obi_smoke.py`
-- Changed `obi.cmake`, `src/ifu.sv`, `target/small/dsp_test.sv`, `target/small/ports_tb.sv`, `target/small/tb.sv`, `tb/tb_obi_smoke.sv`
-
-</details>
-
-<!-- goma-sync:end -->
+**Verification.** All 22 standalone tests passed on Ubuntu 24.04, including `obi-smoke`. Synthesis-mode lint passed for Small, the native core, AXI4-Lite and OBI with debug.
 
 ## [0.2.1] - 2027-01-01
 
@@ -93,7 +89,8 @@ See the [integration guide](https://github.com/adachi6k/goma-lm/blob/v0.1.1/INTE
 - LM Small checks for byte and halfword stores on every aligned lane, preservation of neighboring bytes and full-word result writes.
 - Links to version tags and this changelog in the English and Japanese guides.
 
-[Unreleased]: https://github.com/adachi6k/goma-lm/compare/v0.2.1...main
+[Unreleased]: https://github.com/adachi6k/goma-lm/compare/v0.2.2...main
+[0.2.2]: https://github.com/adachi6k/goma-lm/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/adachi6k/goma-lm/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/adachi6k/goma-lm/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/adachi6k/goma-lm/compare/v0.1.0...v0.1.1
