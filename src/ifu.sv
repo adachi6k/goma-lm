@@ -673,9 +673,12 @@ module ifu
     assign id_ipage_fault = ENABLE_SV32 & id_fields.page_fault;
 
 `ifndef SYNTHESIS
+    // A flush sampled on this edge clears the ID skid, even if the flush
+    // drops in NBA before disable iff is evaluated. Do not start a hold
+    // for that discarded entry. Still cancel pending holds on a flush.
     id_payload_hold: assert property (@(posedge clk)
-        disable iff (rst || ex_brflush || cm_flushpipe || id_brpred)
-        id_vld && !id_rdy |=> id_vld && $stable(id_data));
+        disable iff (rst || if_flush)
+        !rst && !if_flush && id_vld && !id_rdy |=> id_vld && $stable(id_data));
 `endif
 
     lmskid #(.WIDTH(IF_ID_W), .DEPTH(SKID_DEPTH), .GATE_WRITES_ON_RESET(1'b0),

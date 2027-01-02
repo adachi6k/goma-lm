@@ -69,7 +69,7 @@ module tb_obi_smoke;
         .LSU_FORWARD_BASE(RAM), .LSU_FORWARD_MASK(MASK),
         .SRAM_BASE(RAM), .SRAM_MASK(MASK), .REGIONS(MAP)
     ) lm (
-        .clk, .rst, .obi_req_o(cpu), .obi_resp_i(resp),
+        .clk(clk), .rst(rst), .obi_req_o(cpu), .obi_resp_i(resp),
         // Hardware uses the internal USER chains. Release TRST_N after POR.
         .jtag_tck(1'b0), .jtag_tms(1'b0), .jtag_tdi(1'b0), .jtag_trst_n(!rst),
         .jtag_tdo(), .ndmreset_o(), .mtime_irq(1'b0), .mtime_stop(),
@@ -77,7 +77,7 @@ module tb_obi_smoke;
         .mtime_value(64'b0)
     );
     wire peripheral_rst = rst || lm.ndmreset_o;
-    obi_cut cut (.clk, .rst(peripheral_rst), .sbr_req(cpu), .sbr_resp(resp),
+    obi_cut cut (.clk(clk), .rst(peripheral_rst), .sbr_req(cpu), .sbr_resp(resp),
                  .mgr_req(bus), .mgr_resp(result));
 
     // DMI polling cannot distinguish adjacent clocks. Check the pins sampled
@@ -91,7 +91,7 @@ module tb_obi_smoke;
     LM_obi_wrapper #(
         .RESET_VECTOR(0), .DM_BASE_ADDR(0), .ENABLE_DEBUG(0)
     ) stub (
-        .clk, .rst, .obi_req_o(), .obi_resp_i('0),
+        .clk(clk), .rst(rst), .obi_req_o(), .obi_resp_i('0),
         .jtag_tck(1'b0), .jtag_tms(1'b0), .jtag_tdi(1'b0), .jtag_trst_n(1'b0),
         .jtag_tdo(), .ndmreset_o(), .mtime_irq(1'b0), .mtime_stop(),
         .mexternal_irq(1'b0), .msoftware_irq(1'b0), .sexternal_irq(1'b0),

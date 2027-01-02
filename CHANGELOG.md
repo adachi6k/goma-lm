@@ -6,6 +6,22 @@ This file tracks notable changes to Goma LM. The format follows
 ## [Unreleased]
 
 <!-- goma-sync:start -->
+
+### Fixed
+
+- The IFU no longer reports a false assertion failure when a flush discards a stalled instruction and deasserts on the same clock edge.
+- Connected clocks and resets explicitly so the Small and Small DSP testbenches compile on simulators that require matching types for implicit port connections.
+- Connected clocks and resets explicitly in the OBI smoke test for compatibility with strict SystemVerilog simulators.
+- The OBI smoke test now requires a successful simulator exit and the MMIO success message, and rejects reported assertion failures and simulator errors.
+
+<details>
+<summary>Changed files</summary>
+
+- Added `scripts/run_obi_smoke.py`
+- Changed `obi.cmake`, `src/ifu.sv`, `target/small/dsp_test.sv`, `target/small/ports_tb.sv`, `target/small/tb.sv`, `tb/tb_obi_smoke.sv`
+
+</details>
+
 <!-- goma-sync:end -->
 
 ## [0.2.1] - 2027-01-01
