@@ -2,7 +2,7 @@ module tb #(parameter bit DSP = 0);
     bit clk, rst = 1;
     obi_pkg::obi_req_t ibus, dbus;
     obi_pkg::obi_resp_t iresp, dresp;
-    core_dual #(.DSP(DSP)) dut(.*);
+    core_dual #(.DSP(DSP)) dut(.clk(clk), .rst(rst), .*);
 
     localparam logic [31:0] Base = 32'h8000_0000;
     localparam logic [31:0] Data = Base + 'h3000;

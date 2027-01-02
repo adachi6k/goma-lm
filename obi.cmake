@@ -25,5 +25,8 @@ add_custom_command(OUTPUT "${model}/Vtb_obi_smoke"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   DEPENDS ${rtl} ${includes} ${rtl_list} ${platform} tb/obi.vlt tb/tb_obi_smoke.sv VERBATIM)
 add_custom_target(obi_smoke ALL DEPENDS "${model}/Vtb_obi_smoke" "${firmware}.hex")
-add_test(NAME obi-smoke COMMAND "${model}/Vtb_obi_smoke" "+hex=${firmware}.hex")
-set_tests_properties(obi-smoke PROPERTIES TIMEOUT 30 PASS_REGULAR_EXPRESSION "PASS OBI: SRAM store/load and MMIO report 42")
+# CTest's PASS_REGULAR_EXPRESSION ignores a nonzero simulator exit status.
+add_test(NAME obi-smoke COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_obi_smoke.py"
+  "${model}/Vtb_obi_smoke" "+hex=${firmware}.hex")
+set_tests_properties(obi-smoke PROPERTIES TIMEOUT 30)

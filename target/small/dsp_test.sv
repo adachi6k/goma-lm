@@ -6,9 +6,9 @@ module tb;
     obi_pkg::obi_req_t bus;
     obi_pkg::obi_resp_t resp;
 `ifdef TEST_BASE
-    core dut(.*);
+    core dut(.clk(clk), .rst(rst), .*);
 `elsif TEST_FULL
-    core_dsp dut(.*);
+    core_dsp dut(.clk(clk), .rst(rst), .*);
 `else
     core_dsp #(
 `ifdef TEST_ZBB
@@ -31,7 +31,7 @@ module tb;
 `else
         .ENABLE_ZILX(0)
 `endif
-    ) dut(.*);
+    ) dut(.clk(clk), .rst(rst), .*);
 `endif
     `include "checks.svh"
 
